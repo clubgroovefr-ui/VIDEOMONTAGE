@@ -28,6 +28,17 @@ video{width:200px;aspect-ratio:9/16;background:#000;border-radius:10px}
 .son{background:var(--card);border-radius:10px;padding:10px 14px;cursor:pointer;border:2px solid transparent;display:flex;gap:10px;align-items:center}
 .son.sel{border-color:var(--acc)} .son small{color:var(--mut)}
 .empty{color:var(--mut);padding:20px;background:var(--card);border-radius:12px}
+.sb{display:flex;gap:8px;overflow-x:auto;padding:6px 0 12px}
+.case{flex:0 0 auto;width:104px;text-align:center;font-size:11px;color:var(--mut)}
+.case img{width:96px;height:171px;object-fit:cover;border-radius:8px;background:#000;display:block;margin:0 auto 4px;border:2px solid transparent}
+.case.sync img{border-color:#4da3ff}.case.ralenti img{border-color:#ff7ad9}
+.case .t{color:var(--txt);font-weight:600}
+.case .bt{display:flex;gap:3px;justify-content:center;margin-top:4px}
+.case .bt button{padding:4px 6px;font-size:11px;border-radius:6px;background:#2a2a2a;color:var(--txt);font-weight:600}
+.styles{display:flex;gap:8px;flex-wrap:wrap}
+.leg{font-size:12px;color:var(--mut)}.leg b{font-weight:600}
+.busy{opacity:.5;pointer-events:none}
+.res2{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}
 </style></head><body>
 <header><h1>GROOVE <b>CUT</b></h1><span class="v" id="ver"></span><button class="sec" style="padding:6px 12px;font-size:12px" onclick="api('/api/quitter');document.body.innerHTML='<main><h2>Groove Cut est fermé.</h2></main>'">Quitter</button></header>
 <main>
@@ -42,36 +53,52 @@ video{width:200px;aspect-ratio:9/16;background:#000;border-radius:10px}
 <h2>2. Réglages</h2>
 <div class="row">
 <label>Durée <select id="duree"><option>15</option><option selected>20</option><option>25</option><option>30</option></select> s</label>
-<label>Nombre de Reels <select id="var"><option>1</option><option>2</option><option selected>3</option></select></label>
 </div>
+<div class="styles" style="margin-top:12px" id="styles"></div>
 <h2>Son</h2>
 <div id="sons" class="sons"></div>
 <div class="row" style="margin-top:10px"><button class="sec" onclick="ajouterSon()">Ajouter des sons…</button>
 <button class="sec" onclick="api('/api/ouvrir_sons')">Ouvrir le dossier des sons</button>
 <span class="msg">Le Reel se cale tout seul sur le drop du morceau.</span></div>
 
-<h2>3. C'est parti</h2>
-<button id="go" onclick="lancer()" disabled>Faire les Reels</button>
+<h2>3. Prépare le montage</h2>
+<button id="go" onclick="preparer(0)" disabled>Préparer le montage</button>
+<span class="msg" style="margin-left:10px">Rien n'est rendu : tu vois d'abord le storyboard.</span>
 <div id="job" class="panel" style="display:none">
-<div id="jtitre"><b></b></div><div class="bar"><i id="bar"></i></div><div class="msg" id="jmsg"></div>
-<div id="res"></div></div>
+<div id="jtitre"><b></b></div><div class="bar"><i id="bar"></i></div><div class="msg" id="jmsg"></div></div>
+
+<div id="plan" class="panel" style="display:none">
+<div class="row" style="justify-content:space-between"><div><b id="ptitre"></b> <span class="msg" id="pinfo"></span></div>
+<button class="sec" onclick="preparer(1)">Autre proposition</button></div>
+<div class="leg" style="margin:8px 0">↻ changer le plan · ✕ retirer (ne revient plus) · cadre = serré / large ·
+<b style="color:#4da3ff">bleu</b> = image synchro au drop · <b style="color:#ff7ad9">rose</b> = ralenti</div>
+<div class="sb" id="sb"></div>
+<div class="row"><button class="sec" id="bap" onclick="apercu()">Voir l'aperçu</button>
+<button id="bhd" onclick="hd()">Rendre en HD</button><span class="msg" id="pmsg"></span></div>
+<div class="res2"><div id="vap"></div><div id="vhd"></div></div>
+</div>
 </main>
 <script>
-let sel=null, son='', etat='', SONS=[];
+let sel=null, son='', etat='', tache='', SONS=[], style='A', PLAN=null;
+const STY=[['A','Best-of','une coupe toutes les 4 temps'],['B','Énergie','coupes rapides, toutes les 2 temps'],['C','Ambiance','plans longs, toutes les 8 temps']];
 const $=id=>document.getElementById(id);
 async function api(p){const r=await fetch(p);return r.json()}
+const enc=s=>encodeURIComponent(s);
 async function charger(){
   const ev=await api('/api/events'); const g=$('events'); g.innerHTML='';
   if(!ev.length){g.innerHTML='<div class="empty">Aucun event trouvé sur tes disques. Branche ton disque ou clique « Choisir un autre dossier ».</div>'}
   ev.forEach(e=>{const d=document.createElement('div');d.className='ev'+(sel===e.chemin?' sel':'');
     d.innerHTML=`<div class=n>${e.nom}</div><div class=m>${e.disque} · ${e.rushs} rushs</div>`+(e.reels?`<div class=ok>✓ ${e.reels} Reels déjà faits</div>`:'');
-    d.onclick=()=>{sel=e.chemin;charger();majBouton()};g.appendChild(d)});
+    d.onclick=()=>{if(sel!==e.chemin){sel=e.chemin;chargerPlan()}charger();majBouton()};g.appendChild(d)});
 }
-async function choisir(){const r=await api('/api/choisir'); if(r.chemin){sel=r.chemin.replace(/\/$/,'');charger();majBouton()}}
+async function choisir(){const r=await api('/api/choisir'); if(r.chemin){sel=r.chemin.replace(/\/$/,'');charger();chargerPlan();majBouton()}}
+function dessinerStyles(){const b=$('styles');b.innerHTML='';
+  STY.forEach(([k,t,d])=>{const x=document.createElement('div');x.className='son'+(style===k?' sel':'');
+    x.innerHTML=`<b>${t}</b> <small>${d}</small>`;x.onclick=()=>{style=k;dessinerStyles()};b.appendChild(x)})}
 function dessinerSons(){
   const box=$('sons'); box.innerHTML='';
   const opts=[{v:'',t:"Musique de l'event",d:'le son du set, autour du meilleur drop'}];
-  if(SONS.length>1)opts.push({v:'tous',t:'Un son différent par Reel',d:SONS.length+' sons dans ta bibliothèque'});
+  if(SONS.length>1)opts.push({v:'tous',t:'Un son différent à chaque proposition',d:SONS.length+' sons dans ta bibliothèque'});
   SONS.forEach(x=>opts.push({v:x.chemin,t:x.nom,d:''}));
   opts.forEach(o=>{const d=document.createElement('div');d.className='son'+(son===o.v?' sel':'');
     d.innerHTML=`<b>${o.t}</b> <small>${o.d}</small>`;d.onclick=()=>{son=o.v;dessinerSons()};box.appendChild(d)});
@@ -80,30 +107,64 @@ function dessinerSons(){
 }
 async function chargerSons(){const r=await api('/api/sons');SONS=r.sons;if(son&&son!=='tous'&&!SONS.find(x=>x.chemin===son))son='';dessinerSons()}
 async function ajouterSon(){const r=await api('/api/ajouter_son');SONS=r.sons;dessinerSons()}
-function majBouton(){$('go').disabled=!sel||etat==='travail'||etat==='installation'}
-async function lancer(){
-  const q=new URLSearchParams({event:sel,duree:$('duree').value,variantes:$('var').value,son});
-  const r=await api('/api/lancer?'+q); if(!r.ok)alert(r.erreur); poll();
+function occupe(){return etat==='travail'||etat==='installation'}
+function majBouton(){$('go').disabled=!sel||occupe();$('bhd').disabled=occupe();$('bap').disabled=occupe()}
+async function preparer(autre){
+  const v=autre&&PLAN?PLAN.variante+1:0;
+  const q=new URLSearchParams({event:sel,duree:$('duree').value,style,son,variante:v});
+  const r=await api('/api/preparer?'+q); if(!r.ok){alert(r.erreur);return} $('vhd').innerHTML='';poll();
 }
+async function chargerPlan(){
+  if(!sel){$('plan').style.display='none';return}
+  const r=await api('/api/plan?event='+enc(sel)); PLAN=r.plan; dessinerPlan();
+}
+function fmt(t){return t.toFixed(1)+' s'}
+function dessinerPlan(){
+  if(!PLAN){$('plan').style.display='none';return}
+  $('plan').style.display='block';
+  $('ptitre').textContent=PLAN.nom+' · '+PLAN.duree+' s';
+  $('pinfo').textContent=`proposition ${PLAN.variante+1} · ${PLAN.plans.length} plans · ${Math.round(PLAN.bpm)} BPM · `+(PLAN.son?'son : '+PLAN.son:"musique de l'event")+` · ${PLAN.reserve} plans de rechange`;
+  const sb=$('sb'); sb.innerHTML='';
+  PLAN.plans.forEach((p,k)=>{const d=document.createElement('div');d.className='case '+p.type;
+    const lab=p.type==='sync'?'drop':(p.type==='ralenti'?'ralenti':'');
+    d.innerHTML=`<img src="/api/image?p=${enc(p.vignette)}"><div class=t>${k+1}. ${fmt(p.b-p.a)}</div><div>${lab||p.mode}</div>
+     <div class=bt><button title="Changer" onclick="retoucher(${k},'changer')">↻</button><button title="Retirer" onclick="retoucher(${k},'retirer')">✕</button><button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button></div>`;
+    sb.appendChild(d)});
+  if(!PLAN.apercu)$('vap').innerHTML='';
+  else if(!$('vap').innerHTML)$('vap').innerHTML=`<div class=reel><video controls autoplay src="/api/video?p=${enc(PLAN.apercu)}&t=${Date.now()}"></video><br>Aperçu (basse déf)</div>`;
+}
+async function retoucher(k,action){
+  $('sb').classList.add('busy');$('pmsg').textContent='Modification…';
+  const r=await api(`/api/retoucher?event=${enc(sel)}&case=${k}&action=${action}`);
+  $('sb').classList.remove('busy');$('pmsg').textContent=r.ok?'':r.erreur;
+  if(r.ok){PLAN=r.plan;dessinerPlan()}
+}
+async function apercu(){
+  $('bap').disabled=true;$('pmsg').textContent="Aperçu en cours (quelques secondes)…";
+  const r=await api('/api/apercu?event='+enc(sel)); $('bap').disabled=false;
+  $('pmsg').textContent=r.ok?'':r.erreur; if(r.ok){PLAN=r.plan;$('vap').innerHTML='';dessinerPlan()}
+}
+async function hd(){const r=await api('/api/hd?event='+enc(sel)); if(!r.ok){alert(r.erreur);return} poll()}
 function ouvrir(p,rev){api('/api/ouvrir?'+new URLSearchParams({chemin:p,reveler:rev?'1':''}))}
+let avant='';
 async function poll(){
-  const s=await api('/api/state'); etat=s.etape; $('ver').textContent='v'+s.version+(s.maj?' · '+s.maj:'');
+  const s=await api('/api/state'); etat=s.etape; tache=s.tache; $('ver').textContent='v'+s.version+(s.maj?' · '+s.maj:'');
   $('install').style.display=s.etape==='installation'?'block':'none';
   if(s.etape==='installation'){$('ibar').style.width=(s.progress*100)+'%';$('imsg').textContent=s.message}
   if(['travail','fini','erreur'].includes(s.etape)&&s.event){
-    $('job').style.display='block'; $('jtitre').querySelector('b').textContent=s.event.split('/').pop();
+    $('job').style.display='block'; $('jtitre').querySelector('b').textContent=s.event.split('/').pop()+(s.tache==='hd'?' · rendu HD':' · préparation');
     $('bar').style.width=(s.progress*100)+'%';
     $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':(s.etape==='fini'?'Terminé !':s.message);
-    if(s.etape==='fini'&&s.resultat&&!$('res').dataset.done){
-      const R=s.resultat; $('res').dataset.done=1;
-      $('res').innerHTML='<div class=reels>'+R.reels.map(f=>`<div class=reel><video controls src="/api/video?p=${encodeURIComponent(f)}"></video><br>${f.split('/').pop()}</div>`).join('')+'</div>'+
-       `<div class=row style="margin-top:16px"><button onclick='ouvrir(${JSON.stringify(R.dossier)})'>Ouvrir le dossier des Reels</button>
-        <button class=sec onclick='ouvrir(${JSON.stringify(R.extraits)})'>Voir tous les extraits</button></div>`;
-      charger();
-    }
-    if(s.etape==='travail')$('res').innerHTML='',delete $('res').dataset.done;
   }
-  majBouton(); setTimeout(poll, s.etape==='travail'||s.etape==='installation'?1000:3000);
+  const cle=s.etape+s.tache+s.event;
+  if(s.etape==='fini'&&cle!==avant&&s.event===sel){
+    if(s.tache==='preparer'){await chargerPlan()}
+    if(s.tache==='hd'&&s.resultat&&s.resultat.reel){const R=s.resultat;
+      $('vhd').innerHTML=`<div class=reel><video controls src="/api/video?p=${enc(R.reel)}"></video><br>${R.reel.split('/').pop()}</div>
+       <div class=row style="margin-top:10px"><button onclick='ouvrir(${JSON.stringify(R.dossier)})'>Ouvrir le dossier des Reels</button></div>`;charger()}
+  }
+  avant=cle;
+  majBouton(); setTimeout(poll, occupe()?1000:3000);
 }
-charger(); chargerSons(); poll();
+dessinerStyles(); charger(); chargerSons(); poll();
 </script></body></html>

@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -35,7 +35,7 @@ VIDEO_EXT = {".lrf", ".mp4", ".mov"}
 AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".aif", ".aiff", ".flac"}
 SONS = Path.home() / "Music" / "Groove Cut Sons"
 
-STATE = {"etape": "pret", "message": "", "progress": 0.0, "event": "", "resultat": None,
+STATE = {"etape": "pret", "tache": "", "message": "", "progress": 0.0, "event": "", "resultat": None,
          "erreur": "", "log": [], "maj": ""}
 LOCK = threading.Lock()
 
@@ -184,65 +184,126 @@ def list_sons() -> list:
             if f.is_file() and f.suffix.lower() in AUDIO_EXT and not f.name.startswith(".")]
 
 
-def run_job(event: str, duree: float, variantes: int, son: str) -> None:
-    py = str(VENV / "bin" / "python")
-    envv = dict(os.environ, PYTHONPATH=str(CODE), PATH=f"{BIN}:{os.environ.get('PATH', '')}",
-                PYTHONUNBUFFERED="1")
+def _env() -> dict:
+    return dict(os.environ, PYTHONPATH=str(CODE), PATH=f"{BIN}:{os.environ.get('PATH', '')}", PYTHONUNBUFFERED="1")
+
+
+def _gc(*args, on_line=None) -> None:
+    """Lance une commande groovecut dans l'environnement installé ; lève une erreur lisible si elle échoue."""
+    p = subprocess.Popen([str(VENV / "bin" / "python"), "-m", "groovecut"] + [str(a) for a in args],
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=_env())
+    lines = []
+    for line in p.stdout:
+        line = line.rstrip()
+        if not line:
+            continue
+        lines.append(line)
+        if on_line:
+            on_line(line)
+    if p.wait() != 0:
+        msg = [x for x in lines if "Error" not in x[:6]][-3:] or lines[-3:]
+        raise RuntimeError(" / ".join(x.strip() for x in msg))
+
+
+def plan_path(event: str) -> Path:
+    return Path(event) / "groovecut" / "plan" / "plan.json"
+
+
+def _analyse_a_jour(event: Path) -> bool:
+    ex = event / "groovecut" / "extraits.json"
+    if not ex.exists():
+        return False
+    t = ex.stat().st_mtime
+    try:
+        for f in event.rglob("*"):
+            if f.suffix.lower() in VIDEO_EXT and "groovecut" not in f.parts and f.stat().st_mtime > t:
+                return False
+    except OSError:
+        pass
+    return True
+
+
+def _son_args(son: str) -> list:
+    if son == "tous":
+        files = [x["chemin"] for x in list_sons()]
+        return ["--son"] + files if files else []
+    return ["--son", son] if son else []
+
+
+def run_preparer(event: str, duree: float, style: str, son: str, variante: int) -> None:
+    """Analyse (si besoin) puis prépare le storyboard. Aucun rendu vidéo."""
     try:
         with LOCK:
-            STATE.update(etape="travail", progress=0.0, event=event, resultat=None, erreur="", log=[])
+            STATE.update(etape="travail", tache="preparer", progress=0.0, event=event, resultat=None,
+                         erreur="", log=[])
         if not env_ok():
             setup(0.0, 0.15)
         base = 0.15 if STATE["progress"] >= 0.15 else 0.0
-        # 1. Analyse + extraits
-        log("Analyse des rushs…")
-        p = subprocess.Popen([py, "-m", "groovecut", "extraits", event], stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, text=True, env=envv)
-        for line in p.stdout:
-            line = line.rstrip()
-            m = re.search(r"\[(\d+)/(\d+)\]", line)
-            if m:
-                k, n = int(m.group(1)), int(m.group(2))
-                STATE["progress"] = base + (0.55 - base) * (k - 1) / max(1, n)
-                log(f"Analyse {k}/{n}")
-            elif line:
-                log(line.strip())
-        if p.wait() != 0:
-            raise RuntimeError("l'analyse a échoué : " + " / ".join(STATE["log"][-3:]))
-        STATE["progress"] = 0.6
-        # 2. Reels
-        cmd = [py, "-m", "groovecut", "reels", event, "--duree", str(duree), "--variantes", str(variantes)]
-        if son == "tous":
-            import random
-            files = [x["chemin"] for x in list_sons()]
-            random.shuffle(files)
-            if files:
-                cmd += ["--son"] + files
-        elif son:
-            cmd += ["--son", son]
-        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=envv)
-        done = 0
-        for line in p.stdout:
-            line = line.strip()
-            if line.startswith("->"):
-                done += 1
-                STATE["progress"] = 0.6 + 0.4 * done / max(1, variantes)
-            if line:
-                log(line.replace("->", "Reel prêt :"))
-        if p.wait() != 0:
-            raise RuntimeError("la fabrication des Reels a échoué : " + " / ".join(STATE["log"][-3:]))
-        out = Path(event) / "groovecut"
+        if not _analyse_a_jour(Path(event)):
+            log("Analyse des rushs…")
+
+            def prog(line):
+                m = re.search(r"\[(\d+)/(\d+)\]", line)
+                if m:
+                    k, n = int(m.group(1)), int(m.group(2))
+                    STATE["progress"] = base + (0.8 - base) * (k - 1) / max(1, n)
+                    log(f"Analyse {k}/{n}")
+            _gc("extraits", event, on_line=prog)
+        STATE["progress"] = max(STATE["progress"], 0.8)
+        log("Préparation du storyboard…")
+        _gc("plan", event, "--duree", duree, "--style", style, "--variante", variante, *_son_args(son),
+            on_line=lambda line: log(line.strip()))
         with LOCK:
-            STATE.update(etape="fini", progress=1.0, resultat={
-                "reels": sorted(str(f) for f in (out / "reels").glob("*.mp4")),
-                "dossier": str(out / "reels"), "extraits": str(out / "extraits.html"),
-                "premiere": str(out / "premiere_selects.xml")})
-        log("Terminé !")
-        notify("Groove Cut", f"{len(STATE['resultat']['reels'])} Reels prêts pour {Path(event).name}")
+            STATE.update(etape="fini", progress=1.0, resultat={"plan": str(plan_path(event))})
+        log("Storyboard prêt.")
     except Exception as e:  # noqa: BLE001
         with LOCK:
             STATE.update(etape="erreur", erreur=str(e))
-        notify("Groove Cut", "Problème pendant le traitement, ouvre l'app pour voir le détail.")
+
+
+def run_hd(event: str) -> None:
+    """Rend en HD le storyboard actuel (et seulement lui)."""
+    try:
+        with LOCK:
+            STATE.update(etape="travail", tache="hd", progress=0.02, event=event, resultat=None, erreur="", log=[])
+        log("Rendu HD…")
+        out = []
+
+        def prog(line):
+            m = re.search(r"\[(\d+)/(\d+)\]", line)
+            if m:
+                k, n = int(m.group(1)), int(m.group(2))
+                STATE["progress"] = 0.95 * k / max(1, n)
+                log(f"Rendu HD : plan {k}/{n}")
+            elif line.startswith("->"):
+                out.append(line[2:].split(" (")[0].strip())
+        _gc("rendu", plan_path(event), on_line=prog)
+        reel = out[-1] if out else ""
+        with LOCK:
+            STATE.update(etape="fini", progress=1.0, resultat={"reel": reel, "dossier": str(Path(reel).parent)})
+        log("Reel HD prêt !")
+        notify("Groove Cut", f"Ton Reel HD est prêt ({Path(event).name})")
+    except Exception as e:  # noqa: BLE001
+        with LOCK:
+            STATE.update(etape="erreur", erreur=f"rendu HD : {e}")
+        notify("Groove Cut", "Problème pendant le rendu HD, ouvre l'app pour voir le détail.")
+
+
+def plan_public(event: str):
+    f = plan_path(event)
+    if not f.exists():
+        return None
+    p = json.loads(f.read_text(encoding="utf-8"))
+    ap = f.parent / "apercu.mp4"
+    return {"nom": p["nom"], "style": p["style"], "duree": p["duree"], "variante": p["variante"],
+            "bpm": p["bpm"], "son": Path(p["son"]["src"]).stem if p["son"]["externe"] else "",
+            "reserve": len(p["reserve"]),
+            "apercu": str(ap) if ap.exists() and ap.stat().st_mtime >= f.stat().st_mtime else "",
+            "plans": [{"type": x["type"], "a": x["a"], "b": x["b"], "mode": x.get("mode"),
+                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:]} for x in p["plans"]]}
+
+
+PLAN_LOCK = threading.Lock()
 
 
 def osa(script: str) -> str:
@@ -306,16 +367,56 @@ class Handler(BaseHTTPRequestHandler):
             SONS.mkdir(parents=True, exist_ok=True)
             subprocess.run(["open", str(SONS)], check=False)
             self._json({"ok": True})
-        elif u.path == "/api/lancer":
+        elif u.path in ("/api/preparer", "/api/hd"):
             if STATE["etape"] in ("travail", "installation"):
                 msg = "un traitement est déjà en cours" if STATE["etape"] == "travail" else "installation en cours, patiente"
                 return self._json({"ok": False, "erreur": msg}, 409)
             ev = q.get("event", "")
             if not ev or not Path(ev).is_dir():
                 return self._json({"ok": False, "erreur": "dossier introuvable"}, 400)
-            threading.Thread(target=run_job, daemon=True, args=(
-                ev, float(q.get("duree", 20)), int(q.get("variantes", 3)), q.get("son", ""))).start()
+            if u.path == "/api/hd":
+                if not plan_path(ev).exists():
+                    return self._json({"ok": False, "erreur": "prépare d'abord le montage"}, 400)
+                threading.Thread(target=run_hd, daemon=True, args=(ev,)).start()
+            else:
+                style = q.get("style", "A") if q.get("style", "A") in ("A", "B", "C") else "A"
+                threading.Thread(target=run_preparer, daemon=True, args=(
+                    ev, float(q.get("duree", 20)), style, q.get("son", ""), int(q.get("variante", 0)))).start()
             self._json({"ok": True})
+        elif u.path == "/api/plan":
+            self._json({"plan": plan_public(q.get("event", ""))})
+        elif u.path in ("/api/retoucher", "/api/apercu"):
+            ev = q.get("event", "")
+            if not plan_path(ev).exists():
+                return self._json({"ok": False, "erreur": "prépare d'abord le montage"}, 400)
+            if STATE["etape"] == "travail":
+                return self._json({"ok": False, "erreur": "un traitement est déjà en cours"}, 409)
+            if not PLAN_LOCK.acquire(blocking=False):
+                return self._json({"ok": False, "erreur": "patiente, modification en cours"}, 409)
+            try:
+                if u.path == "/api/retoucher":
+                    act = q.get("action", "")
+                    if act not in ("changer", "retirer", "cadrage"):
+                        return self._json({"ok": False, "erreur": "action inconnue"}, 400)
+                    _gc("retoucher", plan_path(ev), int(q.get("case", 0)), act)
+                else:
+                    _gc("rendu", plan_path(ev), "--apercu")
+                self._json({"ok": True, "plan": plan_public(ev)})
+            except Exception as e:  # noqa: BLE001
+                self._json({"ok": False, "erreur": str(e)}, 500)
+            finally:
+                PLAN_LOCK.release()
+        elif u.path == "/api/image":
+            p = Path(q.get("p", ""))
+            if p.suffix.lower() != ".jpg" or "groovecut" not in p.parts or not p.exists():
+                return self._json({"erreur": "introuvable"}, 404)
+            body = p.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "max-age=3600")
+            self.end_headers()
+            self.wfile.write(body)
         elif u.path == "/api/ouvrir":
             p = q.get("chemin", "")
             if p and Path(p).exists():
@@ -323,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": True})
         elif u.path == "/api/video":
             p = Path(q.get("p", ""))
-            if p.suffix.lower() != ".mp4" or "reels" not in p.parts or not p.exists():
+            if p.suffix.lower() != ".mp4" or "groovecut" not in p.parts or not p.exists():
                 return self._json({"erreur": "introuvable"}, 404)
             size = p.stat().st_size
             rng = self.headers.get("Range", "")

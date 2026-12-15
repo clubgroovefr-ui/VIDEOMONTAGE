@@ -57,6 +57,15 @@ Chaque Reel : 1080×1920, recadré sur les visages (OpenCV) ou sur le mouvement 
 3 styles : `A_best-of` (coupe tous les 4 temps), `B_energie` (tous les 2 temps), `C_ambiance` (tous les 8 temps).
 Sortie : `<event>/groovecut/reels/`. CapCut ne sert plus qu'à une retouche (texte, logo) si besoin.
 
+### Storyboard avant rendu (ce que fait l'app)
+
+```bash
+python -m groovecut plan EVENT --style A --duree 20      # storyboard : <event>/groovecut/plan/plan.json + vignettes
+python -m groovecut retoucher PLAN.json 3 changer        # case 3 : changer | retirer | cadrage
+python -m groovecut rendu PLAN.json --apercu             # aperçu 360x640 depuis les proxys (quelques secondes)
+python -m groovecut rendu PLAN.json                      # le Reel HD 1080x1920, seulement celui-là
+```
+
 ### Monter dans CapCut
 
 ```bash

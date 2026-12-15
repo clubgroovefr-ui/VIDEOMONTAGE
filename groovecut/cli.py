@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from dataclasses import asdict
 import shutil
 import sys
 import time
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from . import analyze as an
 from . import capcut, premiere, reels, report
-from .probe import scan
+from .probe import Clip, scan
 from .select import DEFAULT_WEIGHTS, Extract, pick_extracts, score_event
 
 
@@ -122,6 +123,85 @@ def cmd_reels(a):
     print(f"\n{len(res)} Reels prêts en {time.time() - t0:.0f} s dans {out / 'reels'}")
 
 
+def _load_event(event: Path):
+    out = event / "groovecut"
+    clips = scan(event)
+    if not clips:
+        sys.exit(f"Aucun rush trouvé dans {event}")
+    feats = {c.name: an.analyze(c, out / "cache") for c in clips}
+    scores = score_event(clips, feats)
+    extracts = pick_extracts(clips, scores, n=60, min_len=3.0, max_len=10.0, gap=6.0, per_clip=12)
+    if not extracts:
+        sys.exit("Aucun moment fort trouvé.")
+    return clips, scores, extracts
+
+
+def _clip_to_dict(c: Clip) -> dict:
+    d = asdict(c)
+    d["analysis_path"] = str(c.analysis_path)
+    d["hq_path"] = str(c.hq_path) if c.hq_path else None
+    return d
+
+
+def _clips_from_plan(plan: dict) -> dict:
+    out = {}
+    for name, d in plan["clips"].items():
+        d = dict(d)
+        d["analysis_path"] = Path(d["analysis_path"])
+        d["hq_path"] = Path(d["hq_path"]) if d["hq_path"] else None
+        out[name] = Clip(**d)
+    return out
+
+
+def _save_plan(plan: dict, path: Path, byname: dict) -> None:
+    reels.vignettes(plan, byname, path.parent / "vignettes")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(plan, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def cmd_plan(a):
+    """Prépare un storyboard (sans rendu) dans <event>/groovecut/plan/plan.json."""
+    _check_ffmpeg()
+    event = Path(a.event).expanduser().resolve()
+    clips, scores, extracts = _load_event(event)
+    plan = reels.plan_reel(clips, scores, extracts, total=a.duree, style=a.style, variante=a.variante,
+                           son=a.son, son_debut=a.son_debut)
+    byname = {c.name: c for c in clips}
+    used = {p["clip"] for p in plan["plans"]} | {r["clip"] for r in plan["reserve"]}
+    plan["clips"] = {n: _clip_to_dict(byname[n]) for n in used}
+    plan["event"] = str(event)
+    dst = Path(a.sortie) if a.sortie else event / "groovecut" / "plan" / "plan.json"
+    _save_plan(plan, dst, byname)
+    print(f"Storyboard prêt : {len(plan['plans'])} plans, {plan['bpm']} BPM -> {dst}")
+
+
+def cmd_retoucher(a):
+    path = Path(a.plan)
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    byname = _clips_from_plan(plan)
+    reels.edit_plan(plan, byname, a.case, a.action)
+    _save_plan(plan, path, byname)
+    print("ok")
+
+
+def cmd_rendu(a):
+    _check_ffmpeg()
+    path = Path(a.plan)
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    byname = _clips_from_plan(plan)
+    if a.apercu:
+        out = path.parent / "apercu.mp4"
+    else:
+        rdir = Path(plan["event"]) / "groovecut" / "reels"
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        out = Path(a.sortie) if a.sortie else rdir / f"reel_{plan['label']}_{stamp}.mp4"
+    t0 = time.time()
+    info = reels.render_plan(plan, byname, out, apercu=a.apercu)
+    print(f"-> {out} ({info['plans']} plans, {time.time() - t0:.0f} s)")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="groovecut", description="Propose des extraits à partir des rushs d'un event.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -161,6 +241,28 @@ def main(argv=None):
     r.add_argument("--son", nargs="*", help="un ou plusieurs fichiers audio (un par Reel) à la place de la musique de l'event")
     r.add_argument("--son-debut", type=float, default=None, help="début forcé dans le son (s) ; sinon calé sur le drop")
     r.set_defaults(func=cmd_reels)
+
+    pl = sub.add_parser("plan", help="prépare un storyboard de Reel sans le rendre (pour le modifier avant)")
+    pl.add_argument("event")
+    pl.add_argument("--style", choices=list(reels.STYLES), default="A", help="A best-of, B énergie, C ambiance")
+    pl.add_argument("--duree", type=float, default=20.0)
+    pl.add_argument("--variante", type=int, default=0, help="numéro de proposition (0, 1, 2…)")
+    pl.add_argument("--son", nargs="*")
+    pl.add_argument("--son-debut", type=float, default=None)
+    pl.add_argument("--sortie")
+    pl.set_defaults(func=cmd_plan)
+
+    rt = sub.add_parser("retoucher", help="modifie une case du storyboard")
+    rt.add_argument("plan")
+    rt.add_argument("case", type=int)
+    rt.add_argument("action", choices=["changer", "retirer", "cadrage"])
+    rt.set_defaults(func=cmd_retoucher)
+
+    rd = sub.add_parser("rendu", help="rend un storyboard : --apercu (rapide) ou HD")
+    rd.add_argument("plan")
+    rd.add_argument("--apercu", action="store_true")
+    rd.add_argument("--sortie")
+    rd.set_defaults(func=cmd_rendu)
 
     a = p.parse_args(argv)
     a.func(a)
