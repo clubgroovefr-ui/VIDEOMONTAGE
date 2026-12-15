@@ -1,232 +1,290 @@
 <!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Groove Cut</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
-:root{--acc:#e5ff00;--bg:#0e0e0e;--card:#1b1b1b;--txt:#f2f2f2;--mut:#9a9a9a}
+:root{--acc:#e5ff00;--bg:#0e0e0e;--card:#1b1b1b;--c2:#2a2a2a;--txt:#f2f2f2;--mut:#9a9a9a}
 *{box-sizing:border-box}body{margin:0;font:15px -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--txt)}
-header{display:flex;align-items:center;gap:14px;padding:18px 28px;border-bottom:1px solid #222}
-header h1{font-size:22px;margin:0;letter-spacing:.5px}header h1 b{color:var(--acc)}
-header .v{color:var(--mut);font-size:12px;margin-left:auto}
-main{max-width:980px;margin:0 auto;padding:24px 28px}
-h2{font-size:15px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:1px;margin:28px 0 12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
-.ev{background:var(--card);border-radius:12px;padding:16px;border:2px solid transparent;cursor:pointer}
+header{display:flex;align-items:center;gap:22px;padding:14px 28px;border-bottom:1px solid #222;position:sticky;top:0;background:var(--bg);z-index:5}
+header h1{font-size:20px;margin:0;letter-spacing:.5px}header h1 b{color:var(--acc)}
+nav{display:flex;gap:4px}nav a{padding:8px 14px;border-radius:9px;color:var(--mut);cursor:pointer;font-weight:600;font-size:14px}
+nav a.on{background:var(--c2);color:var(--txt)}nav a .nb{background:var(--acc);color:#000;border-radius:8px;padding:1px 6px;font-size:11px;margin-left:6px}
+header .v{color:var(--mut);font-size:11px;margin-left:auto;text-align:right}
+main{max-width:1000px;margin:0 auto;padding:20px 28px 60px}
+h2{font-size:13px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:1px;margin:26px 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
+.ev{background:var(--card);border-radius:12px;padding:12px 14px;border:2px solid transparent;cursor:pointer}
 .ev:hover{border-color:#333}.ev.sel{border-color:var(--acc)}
-.ev .n{font-size:17px;font-weight:700}.ev .m{color:var(--mut);font-size:13px;margin-top:4px}
-.ev .ok{color:var(--acc);font-size:12px;margin-top:6px}
-button{background:var(--acc);color:#000;border:0;border-radius:10px;padding:12px 20px;font-size:15px;font-weight:700;cursor:pointer}
-button.sec{background:#2a2a2a;color:var(--txt);font-weight:600}
+.ev .n{font-size:15px;font-weight:700}.ev .m{color:var(--mut);font-size:12px;margin-top:3px}
+button{background:var(--acc);color:#000;border:0;border-radius:10px;padding:11px 18px;font-size:14px;font-weight:700;cursor:pointer}
+button.sec{background:var(--c2);color:var(--txt);font-weight:600}button.s{padding:6px 11px;font-size:12px}
 button:disabled{opacity:.35;cursor:default}
-.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
-select{background:#2a2a2a;color:var(--txt);border:0;border-radius:8px;padding:10px;font-size:14px}
-.panel{background:var(--card);border-radius:14px;padding:20px;margin-top:16px}
-.bar{height:14px;background:#2a2a2a;border-radius:8px;overflow:hidden;margin:12px 0}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+select{background:var(--c2);color:var(--txt);border:0;border-radius:8px;padding:9px;font-size:14px}
+.panel{background:var(--card);border-radius:14px;padding:18px;margin-top:14px}
+.bar{height:10px;background:var(--c2);border-radius:6px;overflow:hidden;margin:8px 0}
 .bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .5s}
-.msg{color:var(--mut);font-size:14px}.err{color:#ff6b6b}
-video{width:200px;aspect-ratio:9/16;background:#000;border-radius:10px}
-.reels{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px}.reel{text-align:center;font-size:13px;color:var(--mut)}
-.sons{display:flex;flex-direction:column;gap:6px}
-.son{background:var(--card);border-radius:10px;padding:10px 14px;cursor:pointer;border:2px solid transparent;display:flex;gap:10px;align-items:center}
-.son.sel{border-color:var(--acc)} .son small{color:var(--mut)}
-.empty{color:var(--mut);padding:20px;background:var(--card);border-radius:12px}
-.sb{display:flex;gap:8px;overflow-x:auto;padding:6px 0 12px}
-.case{flex:0 0 auto;width:104px;text-align:center;font-size:11px;color:var(--mut)}
-.case img{width:96px;height:171px;object-fit:cover;border-radius:8px;background:#000;display:block;margin:0 auto 4px;border:2px solid transparent}
-.case.sync img{border-color:#4da3ff}.case.ralenti img{border-color:#ff7ad9}
+.msg{color:var(--mut);font-size:13px}.err{color:#ff6b6b}
+.seg{display:inline-flex;background:var(--c2);border-radius:9px;padding:3px}.seg span{padding:7px 12px;border-radius:7px;cursor:pointer;font-size:13px;font-weight:600;color:var(--mut)}
+.seg span.on{background:var(--acc);color:#000}
+.reg{display:grid;grid-template-columns:90px 1fr;gap:12px 14px;align-items:center}.reg>label{color:var(--mut);font-size:13px}
+#job{display:none;position:sticky;top:60px;z-index:4;margin-top:0}
+.sb{display:flex;gap:8px;overflow-x:auto;padding:6px 0 10px}
+.case{flex:0 0 auto;text-align:center;font-size:11px;color:var(--mut)}
+.case img{object-fit:cover;border-radius:8px;background:#000;display:block;margin:0 auto 4px;border:2px solid transparent}
+.v916 .case{width:100px}.v916 .case img{width:94px;height:167px}.v169 .case{width:166px}.v169 .case img{width:160px;height:90px}
+.case.sync img{border-color:#4da3ff}.case.ralenti img{border-color:#ff7ad9}.case.fav img{box-shadow:0 0 0 2px var(--acc)}
 .case .t{color:var(--txt);font-weight:600}
 .case .bt{display:flex;gap:3px;justify-content:center;margin-top:4px}
-.case .bt button{padding:4px 6px;font-size:11px;border-radius:6px;background:#2a2a2a;color:var(--txt);font-weight:600}
-.styles{display:flex;gap:8px;flex-wrap:wrap}
+.case .bt button{padding:4px 6px;font-size:11px;border-radius:6px;background:var(--c2);color:var(--txt);font-weight:600}
+.case .bt button.st{color:var(--acc)}
+.part{flex:0 0 auto;width:26px;display:flex;align-items:center;justify-content:center;color:var(--acc);font-weight:700;font-size:11px;writing-mode:vertical-rl}
 .leg{font-size:12px;color:var(--mut)}.leg b{font-weight:600}
 .busy{opacity:.5;pointer-events:none}
-.res2{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}
-.lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
+video{background:#000;border-radius:10px}.vv{width:200px;aspect-ratio:9/16}.vh{width:400px;aspect-ratio:16/9}
+.res2{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}.res2 .msg{text-align:center;margin-top:4px}
+.fl{display:flex;gap:12px;align-items:center;padding:9px 0;border-bottom:1px solid #262626;font-size:14px}.fl b{min-width:120px}
+.lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
 .card{background:var(--card);border-radius:12px;padding:10px;font-size:13px}
 .card video{width:100%;height:auto}.card .n{font-weight:700;margin:6px 0 2px}.card .m{color:var(--mut);font-size:12px}
-.card .bt{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.card .bt button{padding:6px 10px;font-size:12px}
+.card .bt{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .chk{display:inline-flex;gap:4px;align-items:center;margin-right:10px;font-size:12px}
-input[type=text],textarea{background:#2a2a2a;color:var(--txt);border:0;border-radius:8px;padding:10px;font-size:14px;width:100%;font-family:inherit}
-textarea{min-height:110px}
-.f{display:grid;grid-template-columns:240px 1fr;gap:20px}.f label.l{display:block;color:var(--mut);font-size:12px;margin:12px 0 4px}
-.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.chip{background:#2a2a2a;border-radius:14px;padding:5px 10px;font-size:12px;cursor:pointer}
+input[type=text],textarea{background:var(--c2);color:var(--txt);border:0;border-radius:8px;padding:9px;font-size:14px;width:100%;font-family:inherit}
+textarea{min-height:100px}
+.f{display:grid;grid-template-columns:250px 1fr;gap:22px}.f label.l{display:block;color:var(--mut);font-size:12px;margin:12px 0 4px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.chip{background:var(--c2);border-radius:14px;padding:5px 10px;font-size:12px;cursor:pointer}
 .chip:hover{background:#3a3a3a}
-.vz{position:relative;width:240px}.vz video{width:240px}.sz{position:absolute;inset:0;pointer-events:none;display:none}
+.vz{position:relative;width:250px}.vz video{width:250px}.sz{position:absolute;inset:0;pointer-events:none;display:none}
 .sz div{position:absolute;background:rgba(255,60,60,.28)}
 .tip{font-size:13px;margin:8px 0}.tip small{color:var(--mut)}.badge{font-size:10px;padding:2px 6px;border-radius:6px;background:#333;margin-left:6px}
 .badge.v{background:#2d4a1e}.badge.r{background:#5a2323}
+details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
+.empty{color:var(--mut);padding:16px;background:var(--card);border-radius:12px}
+.tab{display:none}.tab.on{display:block}
 </style></head><body>
-<header><h1>GROOVE <b>CUT</b></h1><span class="v" id="ver"></span><button class="sec" style="padding:6px 12px;font-size:12px" onclick="api('/api/quitter');document.body.innerHTML='<main><h2>Groove Cut est fermé.</h2></main>'">Quitter</button></header>
+<header><h1>GROOVE <b>CUT</b></h1>
+<nav><a id="t-creer" class="on" onclick="onglet('creer')">Créer</a><a id="t-file" onclick="onglet('file')">File HD<span class="nb" id="nbf" style="display:none"></span></a><a id="t-lib" onclick="onglet('lib')">Bibliothèque<span class="nb" id="nbl" style="display:none"></span></a></nav>
+<span class="v" id="ver"></span><button class="sec s" onclick="api('/api/quitter');document.body.innerHTML='<main><h2>Groove Cut est fermé.</h2></main>'">Quitter</button></header>
 <main>
 <div id="install" class="panel" style="display:none"><b>Première installation</b> (une seule fois, quelques minutes)
 <div class="bar"><i id="ibar"></i></div><div class="msg" id="imsg"></div></div>
+<div id="job" class="panel"><div class="row" style="justify-content:space-between"><b id="jtitre"></b><span class="msg" id="jmsg"></span></div><div class="bar"><i id="bar"></i></div></div>
 
-<h2>1. Choisis l'event</h2>
+<!-- ============ CRÉER ============ -->
+<section id="creer" class="tab on">
+<h2>1. Event</h2>
 <div id="events" class="grid"></div>
-<div class="row" style="margin-top:12px"><button class="sec" onclick="choisir()">Choisir un autre dossier…</button>
-<button class="sec" onclick="charger()">Actualiser</button></div>
+<div class="row" style="margin-top:10px"><button class="sec s" onclick="choisir()">Choisir un autre dossier…</button><button class="sec s" onclick="charger()">Actualiser</button></div>
 
 <h2>2. Réglages</h2>
-<div class="row">
-<label>Durée <select id="duree"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="25">25 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">1 min</option><option value="90">1 min 30</option><option value="120">2 min</option></select> <span class="msg">Au-delà de 30 s : montage en parties qui racontent la soirée, rythme plus posé.</span></label>
+<div class="panel reg" style="margin-top:0">
+<label>Format</label><div><span class="seg" id="sfmt"></span></div>
+<label>Durée</label><div class="row"><select id="duree"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="25">25 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">1 min</option><option value="90">1 min 30</option><option value="120">2 min</option></select><span class="msg" id="dnote"></span></div>
+<label>Style</label><div><span class="seg" id="sstyle"></span> <span class="msg" id="stnote"></span></div>
+<label>Son</label><div class="row"><select id="son" style="max-width:340px"></select><button class="sec s" onclick="ajouterSon()">Ajouter des sons…</button><button class="sec s" onclick="api('/api/ouvrir_sons')">Dossier des sons</button></div>
 </div>
-<div class="styles" style="margin-top:12px" id="styles"></div>
-<h2>Son</h2>
-<div id="sons" class="sons"></div>
-<div class="row" style="margin-top:10px"><button class="sec" onclick="ajouterSon()">Ajouter des sons…</button>
-<button class="sec" onclick="api('/api/ouvrir_sons')">Ouvrir le dossier des sons</button>
-<span class="msg">Le Reel se cale tout seul sur le drop du morceau.</span></div>
-
-<h2>3. Prépare le montage</h2>
-<button id="go" onclick="preparer(0)" disabled>Préparer le montage</button>
-<span class="msg" style="margin-left:10px">Rien n'est rendu : tu vois d'abord le storyboard.</span>
-<div id="job" class="panel" style="display:none">
-<div id="jtitre"><b></b></div><div class="bar"><i id="bar"></i></div><div class="msg" id="jmsg"></div></div>
+<div class="row" style="margin-top:14px"><button id="go" onclick="preparer(0)" disabled>Préparer le montage</button><span class="msg">Rien n'est rendu : tu vois d'abord le storyboard.</span></div>
 
 <div id="plan" class="panel" style="display:none">
 <div class="row" style="justify-content:space-between"><div><b id="ptitre"></b> <span class="msg" id="pinfo"></span></div>
-<button class="sec" onclick="preparer(1)">Autre proposition</button></div>
-<div class="leg" style="margin:8px 0">↻ changer le plan · ✕ retirer (ne revient plus) · cadre = serré / large ·
-<b style="color:#4da3ff">bleu</b> = image synchro au drop · <b style="color:#ff7ad9">rose</b> = ralenti</div>
+<button class="sec s" onclick="preparer(1)">Autre proposition</button></div>
+<div class="leg" style="margin:8px 0">↻ changer · ✕ retirer · ★ favori (repris en priorité dans les prochains montages) · cadre = serré / large ·
+<b style="color:#4da3ff">bleu</b> = synchro au drop · <b style="color:#ff7ad9">rose</b> = ralenti</div>
 <div class="sb" id="sb"></div>
 <div class="row"><button class="sec" id="bap" onclick="apercu()">Voir l'aperçu</button>
-<button id="bhd" onclick="hd()">Rendre en HD</button><span class="msg" id="pmsg"></span></div>
+<button id="bfile" onclick="fileAct('ajouter')">+ Ajouter à la file HD</button>
+<button class="sec" id="bhd" onclick="hd()">Rendre en HD maintenant</button><span class="msg" id="pmsg"></span></div>
 <div class="res2"><div id="vap"></div><div id="vhd"></div></div>
+<div class="msg" id="mnote" style="margin-top:10px"></div>
 </div>
+</section>
 
-<h2>4. Mes Reels validés</h2>
-<div class="row" style="margin-bottom:12px"><span class="msg" id="libinfo"></span>
-<button class="sec" onclick="ouvrir(LIBDIR)">Ouvrir la bibliothèque</button></div>
-<div id="lib" class="lib"></div>
+<!-- ============ FILE HD ============ -->
+<section id="file" class="tab">
+<h2>File d'attente HD</h2>
+<div class="msg">Prépare tes Reels dans « Créer » et ajoute-les ici. Lance la file : le Mac les rend un par un sans se mettre en veille, et chaque Reel terminé arrive dans ta bibliothèque. Idéal la nuit, sur secteur.</div>
+<div class="panel"><div id="fliste"></div>
+<div class="row" style="margin-top:12px"><button id="blancer" onclick="fileAct('lancer')">Lancer la file</button>
+<button class="sec" id="bpause" onclick="fileAct('pause')">Pause après le Reel en cours</button>
+<button class="sec s" id="bvider" onclick="fileAct('vider')">Effacer les terminés</button><span class="msg" id="fmsg"></span></div></div>
+</section>
 
-<div id="fiche" class="panel" style="display:none">
-<div class="row" style="justify-content:space-between"><b id="ftitre"></b><button class="sec" onclick="$('fiche').style.display='none'">Fermer</button></div>
-<div class="f" style="margin-top:12px">
-<div><div class="vz"><video id="fvid" controls playsinline></video><div class="sz" id="sz">
-<div style="left:0;right:0;top:0;height:11.46%"></div><div style="left:0;right:0;bottom:0;height:17.19%"></div>
-<div style="left:0;top:11.46%;bottom:17.19%;width:5.56%"></div><div style="right:0;top:11.46%;bottom:17.19%;width:12.04%"></div></div></div>
-<label class="chk" style="margin-top:8px"><input type="checkbox" onchange="$('sz').style.display=this.checked?'block':'none'"> Montrer les zones cachées par Insta / TikTok</label>
-<div class="msg" id="fver" style="margin-top:6px"></div></div>
+<!-- ============ BIBLIOTHÈQUE ============ -->
+<section id="lib" class="tab">
+<div id="libliste">
+<div class="row" style="justify-content:space-between;margin-top:6px"><div class="row"><select id="libev" onchange="dessinerLib()"></select>
+<select id="libst" onchange="dessinerLib()"><option value="">Tous</option><option value="a">À poster</option><option value="p">Postés</option></select></div>
+<button class="sec s" onclick="ouvrir(LIBDIR)">Ouvrir dans le Finder</button></div>
+<div class="msg" id="libinfo" style="margin:10px 0"></div>
+<div id="libg" class="lib"></div>
+</div>
+<div id="fiche" style="display:none">
+<div class="row" style="justify-content:space-between;margin-top:6px"><button class="sec s" onclick="fermerFiche()">← Bibliothèque</button><b id="ftitre"></b><span></span></div>
+<div class="panel f">
+<div><div class="vz"><video id="fvid" controls playsinline></video><div class="sz" id="sz"></div></div>
+<label class="chk" style="margin-top:8px"><input type="checkbox" id="szc" onchange="$('sz').style.display=this.checked?'block':'none'"> Montrer les zones cachées par l'interface</label>
+<div class="msg" id="fver" style="margin-top:6px"></div>
+<div style="margin-top:10px"><label class="chk"><input type="checkbox" id="fin" onchange="maj('insta',this.checked?1:0)"> posté Insta</label><label class="chk"><input type="checkbox" id="ftk" onchange="maj('tiktok',this.checked?1:0)"> posté TikTok</label></div></div>
 <div>
 <b>Habillage</b>
-<label class="l">Logo</label>
-<div class="row"><img id="logo" style="max-height:40px;display:none;background:#333;border-radius:6px;padding:4px">
-<label class="chk"><input type="checkbox" id="hlogo" checked> en haut à gauche + en fin de Reel</label>
-<button class="sec" style="padding:6px 10px;font-size:12px" onclick="importerLogo()">Importer mon logo…</button></div>
-<label class="l">Accroche (les 2,5 premières secondes, gros texte)</label>
+<div class="row" style="margin-top:8px"><img id="logo" style="max-height:36px;display:none;background:#333;border-radius:6px;padding:4px">
+<label class="chk"><input type="checkbox" id="hlogo" checked> Logo</label><button class="sec s" onclick="importerLogo()">Importer mon logo…</button></div>
+<label class="l">Accroche (2,5 premières secondes, gros texte)</label>
 <input type="text" id="hacc" maxlength="120" placeholder="ex. POV : t'étais au …"><div class="chips" id="cacc"></div>
 <label class="l">Ligne de l'event (en bas, tout le long)</label><input type="text" id="hlig" maxlength="80">
 <label class="l"><input type="checkbox" id="hfin" checked> Carton de fin (logo + texte, 1,8 s)</label>
 <input type="text" id="hfint" maxlength="80" onchange="reg('fin_texte',this.value)">
 <div class="row" style="margin-top:12px"><button onclick="habiller()">Habiller ce Reel</button><span class="msg" id="hmsg"></span></div>
 
-<b style="display:block;margin-top:26px">Préparer le post</b>
-<label class="l">Légende (propositions ci-dessous, modifiable)</label><textarea id="pleg" onchange="maj('legende',this.value)"></textarea>
+<b style="display:block;margin-top:24px">Post</b>
+<label class="l">Légende</label><textarea id="pleg" onchange="maj('legende',this.value)"></textarea>
 <div class="chips" id="cleg"></div>
 <label class="l">Hashtags (5 maximum)</label><input type="text" id="ptag" onchange="maj('hashtags',this.value)">
 <div class="row" style="margin-top:10px"><button class="sec" onclick="copier()">Copier légende + hashtags</button><span class="msg" id="pmsg2"></span></div>
-<label class="l">Mes infos (réutilisées pour tous les Reels)</label>
-<div class="row"><input type="text" id="rville" style="width:120px" placeholder="Ville" onchange="reg('ville',this.value)">
+<details><summary>Mes infos (ville, compte, DJ)</summary>
+<div class="row" style="margin-top:8px"><input type="text" id="rville" style="width:120px" placeholder="Ville" onchange="reg('ville',this.value)">
 <input type="text" id="rcompte" style="width:170px" placeholder="@ton_compte" onchange="reg('compte',this.value)">
-<input type="text" id="rdj" style="width:150px" placeholder="Nom du DJ (option)" onchange="reg('dj',this.value)"></div>
-<b style="display:block;margin-top:22px">Pour le reach</b><div id="tips"></div>
+<input type="text" id="rdj" style="width:150px" placeholder="Nom du DJ (option)" onchange="reg('dj',this.value)"></div></details>
+<details><summary>Conseils pour le reach</summary><div id="tips"></div></details>
 </div></div></div>
+</section>
 </main>
 <script>
-let sel=null, son='', etat='', tache='', SONS=[], style='A', PLAN=null;
-const STY=[['A','Best-of','une coupe toutes les 4 temps'],['B','Énergie','coupes rapides, toutes les 2 temps'],['C','Ambiance','plans longs, toutes les 8 temps']];
+let sel=null, son='', etat='', tache='', SONS=[], style='A', fmt='9:16', PLAN=null, TAB='creer';
+const STY=[['A','Best-of'],['B','Énergie'],['C','Ambiance']];
+const STN={A:'une coupe toutes les 4 temps',B:'coupes rapides',C:'plans longs'};
 const $=id=>document.getElementById(id);
 async function api(p){const r=await fetch(p);return r.json()}
 const enc=s=>encodeURIComponent(s);
+const dur=d=>d>=60?(d/60+' min').replace('.',','):d+' s';
+function onglet(t){TAB=t;['creer','file','lib'].forEach(x=>{$(x).classList.toggle('on',x===t);$('t-'+x).classList.toggle('on',x===t)});
+  if(t==='lib')chargerLib(); if(t==='file')chargerFile()}
+function seg(id,items,cur,cb){const b=$(id);b.innerHTML='';items.forEach(([k,t])=>{const x=document.createElement('span');x.textContent=t;
+  if(k===cur)x.className='on';x.onclick=()=>cb(k);b.appendChild(x)})}
+function dessinerReglages(){
+  seg('sfmt',[['9:16','9:16 Reel / TikTok'],['16:9','16:9 horizontal']],fmt,k=>{fmt=k;dessinerReglages()});
+  seg('sstyle',STY,style,k=>{style=k;dessinerReglages()}); $('stnote').textContent=STN[style];
+  $('dnote').textContent=+$('duree').value>30?'montage en parties qui racontent la soirée':'';
+}
+$('duree').onchange=dessinerReglages;
 async function charger(){
   const ev=await api('/api/events'); const g=$('events'); g.innerHTML='';
-  if(!ev.length){g.innerHTML='<div class="empty">Aucun event trouvé sur tes disques. Branche ton disque ou clique « Choisir un autre dossier ».</div>'}
+  if(!ev.length){g.innerHTML='<div class="empty">Aucun event trouvé. Branche ton disque ou clique « Choisir un autre dossier ».</div>'}
   ev.forEach(e=>{const d=document.createElement('div');d.className='ev'+(sel===e.chemin?' sel':'');
-    d.innerHTML=`<div class=n>${e.nom}</div><div class=m>${e.disque} · ${e.rushs} rushs</div>`+(e.reels?`<div class=ok>✓ ${e.reels} Reels déjà faits</div>`:'');
-    d.onclick=()=>{if(sel!==e.chemin){sel=e.chemin;chargerPlan()}charger();majBouton()};g.appendChild(d)});
+    d.innerHTML=`<div class=n>${e.nom}</div><div class=m>${e.disque} · ${e.rushs} rushs</div>`;
+    d.onclick=()=>{if(sel!==e.chemin){sel=e.chemin;$('vhd').innerHTML='';$('vap').innerHTML='';chargerPlan()}charger();majBouton()};g.appendChild(d)});
 }
 async function choisir(){const r=await api('/api/choisir'); if(r.chemin){sel=r.chemin.replace(/\/$/,'');charger();chargerPlan();majBouton()}}
-function dessinerStyles(){const b=$('styles');b.innerHTML='';
-  STY.forEach(([k,t,d])=>{const x=document.createElement('div');x.className='son'+(style===k?' sel':'');
-    x.innerHTML=`<b>${t}</b> <small>${d}</small>`;x.onclick=()=>{style=k;dessinerStyles()};b.appendChild(x)})}
 function dessinerSons(){
-  const box=$('sons'); box.innerHTML='';
-  const opts=[{v:'',t:"Musique de l'event",d:'le son du set, autour du meilleur drop'}];
-  if(SONS.length>1)opts.push({v:'tous',t:'Un son différent à chaque proposition',d:SONS.length+' sons dans ta bibliothèque'});
-  SONS.forEach(x=>opts.push({v:x.chemin,t:x.nom,d:''}));
-  opts.forEach(o=>{const d=document.createElement('div');d.className='son'+(son===o.v?' sel':'');
-    d.innerHTML=`<b>${o.t}</b> <small>${o.d}</small>`;d.onclick=()=>{son=o.v;dessinerSons()};box.appendChild(d)});
-  if(!SONS.length){const d=document.createElement('div');d.className='msg';
-    d.textContent='Ta bibliothèque de sons est vide : clique « Ajouter des sons… » (mp3, wav, m4a libres de droits).';box.appendChild(d)}
+  const s=$('son'); const o=[['',"Musique de l'event"]]; if(SONS.length>1)o.push(['tous','Un son différent à chaque proposition']);
+  SONS.forEach(x=>o.push([x.chemin,'♪ '+x.nom]));
+  s.innerHTML=o.map(([v,t])=>`<option value="${v.replace(/"/g,'&quot;')}">${t}</option>`).join(''); s.value=son; s.onchange=()=>son=s.value;
 }
 async function chargerSons(){const r=await api('/api/sons');SONS=r.sons;if(son&&son!=='tous'&&!SONS.find(x=>x.chemin===son))son='';dessinerSons()}
 async function ajouterSon(){const r=await api('/api/ajouter_son');SONS=r.sons;dessinerSons()}
 function occupe(){return etat==='travail'||etat==='installation'}
-function majBouton(){$('go').disabled=!sel||occupe();$('bhd').disabled=occupe();$('bap').disabled=occupe()}
+function majBouton(){$('go').disabled=!sel||occupe()||FILEON;$('bhd').disabled=occupe()||FILEON;$('bap').disabled=occupe();$('bfile').disabled=occupe()}
 async function preparer(autre){
   const v=autre&&PLAN?PLAN.variante+1:0;
-  const q=new URLSearchParams({event:sel,duree:$('duree').value,style,son,variante:v});
-  const r=await api('/api/preparer?'+q); if(!r.ok){alert(r.erreur);return} $('vhd').innerHTML='';poll();
+  const q=new URLSearchParams({event:sel,duree:$('duree').value,style,son,variante:v,format:fmt});
+  const r=await api('/api/preparer?'+q); if(!r.ok){alert(r.erreur);return} $('vhd').innerHTML='';$('vap').innerHTML='';poll();
 }
-async function chargerPlan(){
-  if(!sel){$('plan').style.display='none';return}
-  const r=await api('/api/plan?event='+enc(sel)); PLAN=r.plan; dessinerPlan();
-}
-function fmt(t){return t.toFixed(1)+' s'}
+async function chargerPlan(){if(!sel){$('plan').style.display='none';return} const r=await api('/api/plan?event='+enc(sel)); PLAN=r.plan; dessinerPlan()}
+function vcls(){return PLAN&&PLAN.format==='16:9'?'vh':'vv'}
 function dessinerPlan(){
   if(!PLAN){$('plan').style.display='none';return}
   $('plan').style.display='block';
-  $('ptitre').textContent=PLAN.nom+' · '+(PLAN.duree>=60?(PLAN.duree/60).toString().replace('.',',')+' min':PLAN.duree+' s');
-  $('bhd').title=PLAN.duree>30?'Format long : le rendu HD peut prendre plusieurs minutes sur ton Mac':'';
-  $('pinfo').textContent=`proposition ${PLAN.variante+1} · ${PLAN.plans.length} plans${PLAN.parties>1?' en '+PLAN.parties+' parties':''} · ${Math.round(PLAN.bpm)} BPM · `+(PLAN.son?'son : '+PLAN.son:"musique de l'event")+` · ${PLAN.reserve} plans de rechange`;
-  const sb=$('sb'); sb.innerHTML='';
+  $('ptitre').textContent=PLAN.nom+' · '+dur(PLAN.duree)+' · '+PLAN.format;
+  $('pinfo').textContent=`proposition ${PLAN.variante+1} · ${PLAN.plans.length} plans${PLAN.parties>1?' en '+PLAN.parties+' parties':''} · ${Math.round(PLAN.bpm)} BPM · `+(PLAN.son?'♪ '+PLAN.son:"musique de l'event");
+  const sb=$('sb'); sb.innerHTML=''; sb.className='sb '+(PLAN.format==='16:9'?'v169':'v916');
   PLAN.plans.forEach((p,k)=>{
-    if(PLAN.parties>1&&(k===0||PLAN.plans[k-1].partie!==p.partie)){const m=document.createElement('div');m.className='case';m.style.width='54px';
-      m.innerHTML=`<div style="height:171px;display:flex;align-items:center;justify-content:center;color:var(--acc);font-weight:700;writing-mode:vertical-rl">Partie ${p.partie+1}</div>`;sb.appendChild(m)}
-    const d=document.createElement('div');d.className='case '+p.type;
-    const lab=p.type==='sync'?'drop':(p.type==='ralenti'?'ralenti':'');
-    d.innerHTML=`<img src="/api/image?p=${enc(p.vignette)}"><div class=t>${k+1}. ${fmt(p.b-p.a)}</div><div>${lab||p.mode}</div>
-     <div class=bt><button title="Changer" onclick="retoucher(${k},'changer')">↻</button><button title="Retirer" onclick="retoucher(${k},'retirer')">✕</button><button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button></div>`;
+    if(PLAN.parties>1&&(k===0||PLAN.plans[k-1].partie!==p.partie)){const m=document.createElement('div');m.className='part';m.textContent='Partie '+(p.partie+1);sb.appendChild(m)}
+    const d=document.createElement('div');d.className='case '+p.type+(p.favori?' fav':'');
+    const lab=p.type==='sync'?'drop':(p.type==='ralenti'?'ralenti':(p.mode==='plein'?'':p.mode));
+    d.innerHTML=`<img src="/api/image?p=${enc(p.vignette)}"><div class=t>${k+1}. ${(p.b-p.a).toFixed(1)} s</div><div>${lab}&nbsp;</div>
+     <div class=bt><button title="Changer" onclick="retoucher(${k},'changer')">↻</button><button title="Retirer" onclick="retoucher(${k},'retirer')">✕</button>`+
+     `<button title="Favori" class="${p.favori?'st':''}" onclick="favori(${k})">${p.favori?'★':'☆'}</button>`+
+     (PLAN.format==='16:9'?'':`<button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button>`)+`</div>`;
     sb.appendChild(d)});
+  $('mnote').innerHTML=(PLAN.favoris?`★ ${PLAN.favoris} favori(s) pour cet event · `:'')+(PLAN.deja?`${PLAN.deja} moments déjà validés sont mis de côté <a href="#" onclick="resetMoments();return false" style="color:var(--mut)">(les autoriser à nouveau)</a>`:'');
   if(!PLAN.apercu)$('vap').innerHTML='';
-  else if(!$('vap').innerHTML)$('vap').innerHTML=`<div class=reel><video controls autoplay src="/api/video?p=${enc(PLAN.apercu)}&t=${Date.now()}"></video><br>Aperçu (basse déf)</div>`;
+  else if(!$('vap').innerHTML)$('vap').innerHTML=`<div><video class=${vcls()} controls autoplay src="/api/video?p=${enc(PLAN.apercu)}&t=${Date.now()}"></video><div class=msg>Aperçu (basse déf)</div></div>`;
 }
 async function retoucher(k,action){
   $('sb').classList.add('busy');$('pmsg').textContent='Modification…';
   const r=await api(`/api/retoucher?event=${enc(sel)}&case=${k}&action=${action}`);
-  $('sb').classList.remove('busy');$('pmsg').textContent=r.ok?'':r.erreur;
-  if(r.ok){PLAN=r.plan;dessinerPlan()}
+  $('sb').classList.remove('busy');$('pmsg').textContent=r.ok?'':r.erreur; if(r.ok){PLAN=r.plan;dessinerPlan()}
 }
+async function favori(k){const r=await api(`/api/favori?event=${enc(sel)}&case=${k}`); if(r.ok){PLAN=r.plan;dessinerPlan()}}
+async function resetMoments(){if(!confirm('Autoriser à nouveau les moments déjà utilisés dans des Reels validés ?'))return;
+  const r=await api('/api/moments_reset?event='+enc(sel)); PLAN=r.plan; dessinerPlan()}
 async function apercu(){
-  $('bap').disabled=true;$('pmsg').textContent="Aperçu en cours (quelques secondes)…";
+  $('bap').disabled=true;$('pmsg').textContent="Aperçu en cours…";
   const r=await api('/api/apercu?event='+enc(sel)); $('bap').disabled=false;
   $('pmsg').textContent=r.ok?'':r.erreur; if(r.ok){PLAN=r.plan;$('vap').innerHTML='';dessinerPlan()}
 }
 async function hd(){const r=await api('/api/hd?event='+enc(sel)); if(!r.ok){alert(r.erreur);return} poll()}
 function ouvrir(p,rev){api('/api/ouvrir?'+new URLSearchParams({chemin:p,reveler:rev?'1':''}))}
 
-let LIBDIR='', FID=null, LIBR=[];
+/* ---- File HD ---- */
+let FILEON=false, FILEN=-1;
+async function fileAct(action,id){
+  const r=await api('/api/file?'+new URLSearchParams({action,event:sel||'',id:id||''})); if(r.ok===false){alert(r.erreur);return}
+  if(action==='ajouter')$('pmsg').textContent='Ajouté à la file HD ✓ Tu peux préparer le suivant.';
+  dessinerFile(r); if(action==='lancer')poll();
+}
+function dessinerFile(r){
+  FILEON=r.marche; const it=r.items; const att=it.filter(i=>i.statut==='attente').length, enc_=it.filter(i=>i.statut==='en cours').length;
+  const lab={attente:'en attente','en cours':'⏳ en cours',fait:'✓ dans la bibliothèque',erreur:'⚠️ erreur'};
+  $('fliste').innerHTML=it.length?it.map(i=>`<div class=fl><b>${i.event.split('/').pop()}</b><span>${i.nom} · ${dur(i.duree)} · ${i.format||"9:16"} · ${i.plans} plans</span>
+    <span class=msg style="flex:1">${lab[i.statut]||i.statut}${i.erreur?' : '+i.erreur:''}</span>
+    ${i.statut==='attente'?`<button class="sec s" onclick="fileAct('retirer','${i.id}')">Retirer</button>`:''}</div>`).join(''):'<div class=msg>La file est vide.</div>';
+  $('blancer').disabled=FILEON||!att; $('bpause').style.display=FILEON?'inline-block':'none';
+  $('bvider').style.display=it.some(i=>i.statut==='fait'||i.statut==='erreur')?'inline-block':'none';
+  $('fmsg').textContent=FILEON?`La file tourne : ${att} en attente après celui en cours.`:(att?att+' Reel(s) prêt(s) à rendre.':'');
+  $('nbf').style.display=(att+enc_)?'inline':'none'; $('nbf').textContent=att+enc_;
+  const fn=it.filter(i=>i.statut==='fait').length; if(fn!==FILEN){if(FILEN>=0)chargerLib(); FILEN=fn}
+  majBouton();
+}
+async function chargerFile(){dessinerFile(await api('/api/file'))}
+setInterval(chargerFile,4000);
+
+/* ---- Bibliothèque ---- */
+let LIBDIR='', FID=null, LIBR=[], ENTREE=null;
 async function chargerLib(){
   const r=await api('/api/biblio'); LIBDIR=r.dossier; LIBR=r.reels;
-  $('libinfo').textContent=r.reels.length?r.reels.length+' Reel(s) validé(s)':'Aucun Reel validé pour l\'instant : rends un Reel en HD puis clique « Valider ».';
-  $('lib').innerHTML=r.reels.map(e=>`<div class=card><video preload=metadata controls src="/api/video?p=${enc(e.chemin_habille||e.chemin)}"></video>
-   <div class=n>${e.event} · ${e.style||''}</div><div class=m>${e.valide_le}${e.chemin_habille?' · habillé ✓':''}</div>
-   <div style="margin-top:6px"><label class=chk><input type=checkbox ${e.statut&&e.statut.insta?'checked':''} onchange="majId('${e.id}','insta',this.checked?1:0)"> posté Insta</label>
-   <label class=chk><input type=checkbox ${e.statut&&e.statut.tiktok?'checked':''} onchange="majId('${e.id}','tiktok',this.checked?1:0)"> posté TikTok</label></div>
-   <div class=bt><button onclick="ouvrirFiche('${e.id}')">Habiller et poster</button><button class=sec onclick='ouvrir(${JSON.stringify(e.chemin_habille||e.chemin)},1)'>Finder</button></div></div>`).join('');
+  const evs=[...new Set(LIBR.map(e=>e.event))]; const cur=$('libev').value;
+  $('libev').innerHTML='<option value="">Tous les events</option>'+evs.map(e=>`<option>${e}</option>`).join(''); $('libev').value=evs.includes(cur)?cur:'';
+  const ap=LIBR.filter(e=>!(e.statut&&(e.statut.insta||e.statut.tiktok))).length;
+  $('nbl').style.display=ap?'inline':'none'; $('nbl').textContent=ap;
   if(r.logo){$('logo').src='/api/logo?t='+Date.now();$('logo').style.display='inline'}
+  dessinerLib();
+}
+function dessinerLib(){
+  const ev=$('libev').value, st=$('libst').value;
+  const L=LIBR.filter(e=>(!ev||e.event===ev)&&(!st||(st==='p')===!!(e.statut&&(e.statut.insta||e.statut.tiktok))));
+  $('libinfo').textContent=LIBR.length?`${L.length} Reel(s)`:'Aucun Reel validé : rends un Reel en HD puis clique « Valider », ou passe par la file HD.';
+  $('libg').innerHTML=L.map(e=>{const p=e.statut||{};return `<div class=card><video preload=metadata src="/api/video?p=${enc(e.chemin_habille||e.chemin)}" onclick="ouvrirFiche('${e.id}')" style="cursor:pointer"></video>
+   <div class=n>${e.event} · ${e.style||''}${e.format==='16:9'?' · 16:9':''}</div><div class=m>${e.valide_le}${e.chemin_habille?' · habillé':''}${p.insta?' · Insta ✓':''}${p.tiktok?' · TikTok ✓':''}</div>
+   <div class=bt><button class=s onclick="ouvrirFiche('${e.id}')">Habiller et poster</button><button class="sec s" onclick='ouvrir(${JSON.stringify(e.chemin_habille||e.chemin)},1)'>Finder</button></div></div>`}).join('');
 }
 async function majId(id,k,v){await api(`/api/biblio_maj?id=${enc(id)}&k=${k}&v=${enc(v)}`)}
-function maj(k,v){if(FID)majId(FID,k,v)}
+function maj(k,v){if(FID){majId(FID,k,v);if(k==='insta'||k==='tiktok')setTimeout(chargerLib,300)}}
 async function reg(k,v){await api(`/api/reglages?${k}=${enc(v)}`)}
 async function valider(reel){const r=await api('/api/valider?reel='+enc(reel)); if(!r.ok){alert(r.erreur);return}
-  await chargerLib(); ouvrirFiche(r.entree.id); $('fiche').scrollIntoView({behavior:'smooth'})}
+  $('vhd').innerHTML='<div class=msg>✓ Ajouté à ta bibliothèque. Ses moments ne seront plus réutilisés.</div>'; onglet('lib'); await chargerLib(); ouvrirFiche(r.entree.id); chargerPlan()}
 async function importerLogo(){const r=await api('/api/logo_importer'); if(r.ok){$('logo').src='/api/logo?t='+Date.now();$('logo').style.display='inline'}}
 function chips(box,list,cb){$(box).innerHTML='';list.forEach(t=>{const c=document.createElement('span');c.className='chip';c.textContent=t.length>60?t.slice(0,60)+'…':t;c.onclick=()=>cb(t);$(box).appendChild(c)})}
+function zones(h){const z=h?[[0,0,100,5.56],[0,91.67,100,8.33],[0,0,8.33,100],[91.67,0,8.33,100]]:[[0,0,100,11.46],[0,82.81,100,17.19],[0,11.46,5.56,71.35],[87.96,11.46,12.04,71.35]];
+  $('sz').innerHTML=z.map(([l,t,w,hh])=>`<div style="left:${l}%;top:${t}%;width:${w}%;height:${hh}%"></div>`).join('')}
+function fermerFiche(){$('fiche').style.display='none';$('libliste').style.display='block';FID=null;$('fvid').pause()}
 async function ouvrirFiche(id){
-  FID=id; const r=await api('/api/post?id='+enc(id)); const e=r.entree, I=r.idees, R=(await api('/api/reglages'));
-  $('fiche').style.display='block'; $('ftitre').textContent=e.event+' · '+(e.style||'')+' · '+e.valide_le;
+  FID=id; const r=await api('/api/post?id='+enc(id)); const e=r.entree, I=r.idees, R=(await api('/api/reglages')); ENTREE=e;
+  onglet('lib'); $('libliste').style.display='none'; $('fiche').style.display='block'; window.scrollTo(0,0);
+  $('ftitre').textContent=e.event+' · '+(e.style||'')+' · '+e.valide_le;
+  const h169=e.format==='16:9'; $('fvid').parentNode.style.width=h169?'250px':'250px'; zones(h169);
   $('fvid').src='/api/video?p='+enc(e.chemin_habille||e.chemin)+'&t='+Date.now();
   $('fver').textContent=e.chemin_habille?'Version habillée (l\'originale est gardée à côté).':'Version brute, pas encore habillée.';
-  const h=e.habillage||{}, p=e.post||{};
+  const h=e.habillage||{}, p=e.post||{}, s=e.statut||{};
+  $('fin').checked=!!s.insta; $('ftk').checked=!!s.tiktok;
   $('hacc').value=h.accroche||''; $('hlig').value=h.ligne||(e.event+' · '+R.ville); $('hfin').checked=h.fin!==false; $('hfint').value=h.fin_texte||R.fin_texte;
   chips('cacc',I.accroches,t=>$('hacc').value=t);
   $('pleg').value=p.legende||I.legendes[0]; $('ptag').value=p.hashtags||I.hashtags.join(' ');
@@ -241,29 +299,34 @@ async function habiller(){
 async function copier(){const t=$('pleg').value+'\n\n'+$('ptag').value; maj('legende',$('pleg').value); maj('hashtags',$('ptag').value);
   try{await navigator.clipboard.writeText(t);$('pmsg2').textContent='Copié ! Colle-le dans Insta ou TikTok.'}catch(e){$('pleg').select();document.execCommand('copy');$('pmsg2').textContent='Copié.'}}
 
-let avant='';
+/* ---- État ---- */
+let avant='', TIMER=null, ENCOURS=false;
 async function poll(){
-  let s; try{s=await api('/api/state')}catch(e){$('ver').textContent='reconnexion…';setTimeout(poll,1500);return}
+  if(ENCOURS)return; ENCOURS=true; clearTimeout(TIMER);
+  try{await poll1()}finally{ENCOURS=false}
+}
+async function poll1(){
+  let s; try{s=await api('/api/state')}catch(e){$('ver').textContent='reconnexion…';TIMER=setTimeout(poll,1500);return}
   if(window.CODE&&window.CODE!==s.version+s.code){location.reload();return} window.CODE=s.version+s.code;
-  etat=s.etape; tache=s.tache; $('ver').textContent='v'+s.version+' · '+s.code+(s.maj?' · '+s.maj:'');
+  etat=s.etape; tache=s.tache; $('ver').innerHTML='v'+s.version+'<br>'+s.code+(s.maj?' · '+s.maj:'');
   $('install').style.display=s.etape==='installation'?'block':'none';
   if(s.etape==='installation'){$('ibar').style.width=(s.progress*100)+'%';$('imsg').textContent=s.message}
-  if(['travail','fini','erreur'].includes(s.etape)&&s.event){
-    $('job').style.display='block'; $('jtitre').querySelector('b').textContent=s.event.split('/').pop()+(s.tache==='hd'?' · rendu HD':(s.tache==='habiller'?' · habillage':' · préparation'));
-    $('bar').style.width=(s.progress*100)+'%';
-    const ig=(s.etape==='fini'&&s.resultat&&s.resultat.ignores&&s.resultat.ignores.length)?'<div class=leg style="margin-top:8px">'+s.resultat.ignores.length+' fichier(s) ignoré(s), le reste est traité :<br>'+s.resultat.ignores.map(x=>'· '+x).join('<br>')+'</div>':'';
-    $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':(s.etape==='fini'?'Terminé !'+ig:s.message);
-  }
-  const cle=s.etape+s.tache+s.event;
-  if(s.etape==='fini'&&cle!==avant&&(s.event===sel||s.tache==='habiller')){
-    if(s.tache==='preparer'){await chargerPlan()}
-    if(s.tache==='hd'&&s.resultat&&s.resultat.reel){const R=s.resultat;
-      $('vhd').innerHTML=`<div class=reel><video controls src="/api/video?p=${enc(R.reel)}"></video><br>${R.reel.split('/').pop()}</div>
-       <div class=row style="margin-top:10px"><button onclick='valider(${JSON.stringify(R.reel)})'>Valider : ajouter à ma bibliothèque</button><button class=sec onclick='ouvrir(${JSON.stringify(R.dossier)})'>Ouvrir le dossier</button></div>`;charger()}
+  const T={preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
+  const show=s.etape==='travail'||s.etape==='erreur';
+  $('job').style.display=show?'block':'none';
+  if(show){$('jtitre').textContent=(T[s.tache]||'')+' · '+s.event.split('/').pop().replace('.json','');
+    $('bar').style.width=(s.progress*100)+'%'; $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':s.message}
+  const cle=s.etape+s.tache+s.event+(s.resultat?JSON.stringify(s.resultat):'');
+  if(s.etape==='fini'&&cle!==avant&&avant!==''){
+    if(s.tache==='preparer'&&s.event===sel){await chargerPlan();
+      const ig=s.resultat&&s.resultat.ignores||[]; if(ig.length)$('pmsg').textContent=ig.length+' fichier(s) ignoré(s) : '+ig.join(' · ')}
+    if(s.tache==='hd'&&!FILEON&&s.resultat&&s.resultat.reel&&s.event===sel){const R=s.resultat;
+      $('vhd').innerHTML=`<div><video class=${vcls()} controls src="/api/video?p=${enc(R.reel)}"></video><div class=msg>HD prêt</div>
+       <div class=row style="margin-top:8px"><button onclick='valider(${JSON.stringify(R.reel)})'>Valider</button><button class="sec s" onclick='ouvrir(${JSON.stringify(R.reel)},1)'>Finder</button></div></div>`}
     if(s.tache==='habiller'&&s.resultat){$('hmsg').textContent='Habillé ✓';await chargerLib(); if(FID===s.resultat.id)ouvrirFiche(FID)}
   }
   avant=cle;
-  majBouton(); setTimeout(poll, occupe()?1000:3000);
+  majBouton(); TIMER=setTimeout(poll, occupe()?1000:3000);
 }
-dessinerStyles(); charger(); chargerSons(); chargerLib(); poll();
+dessinerReglages(); charger(); chargerSons(); chargerLib(); chargerFile(); poll();
 </script></body></html>

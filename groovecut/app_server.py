@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -160,7 +160,7 @@ RUNNING_ID = ""
 def restart_when_idle() -> None:
     """Relance le serveur sur le nouveau code dès qu'aucun traitement ne tourne (la page se reconnecte seule)."""
     def loop():
-        while STATE["etape"] in ("travail", "installation"):
+        while STATE["etape"] in ("travail", "installation") or QUEUE["marche"]:
             time.sleep(2)
         time.sleep(1)
         os.chdir(str(CODE))
@@ -283,7 +283,7 @@ def _son_args(son: str) -> list:
     return ["--son", son] if son else []
 
 
-def run_preparer(event: str, duree: float, style: str, son: str, variante: int) -> None:
+def run_preparer(event: str, duree: float, style: str, son: str, variante: int, fmt: str = "9:16") -> None:
     """Analyse (si besoin) puis prépare le storyboard. Aucun rendu vidéo."""
     try:
         with LOCK:
@@ -314,7 +314,8 @@ def run_preparer(event: str, duree: float, style: str, son: str, variante: int) 
             _gc("extraits", event, on_line=prog)
         STATE["progress"] = max(STATE["progress"], 0.8)
         log("Préparation du storyboard…")
-        _gc("plan", event, "--duree", duree, "--style", style, "--variante", variante, *_son_args(son),
+        _gc("plan", event, "--duree", duree, "--style", style, "--variante", variante, "--format", fmt,
+            *_son_args(son),
             on_line=lambda line: noter(line) or log(line.strip()))
         with LOCK:
             STATE.update(etape="fini", progress=1.0, resultat={"plan": str(plan_path(event)), "ignores": ignores})
@@ -324,8 +325,9 @@ def run_preparer(event: str, duree: float, style: str, son: str, variante: int) 
             STATE.update(etape="erreur", erreur=_rerr(e))
 
 
-def run_hd(event: str) -> None:
-    """Rend en HD le storyboard actuel (et seulement lui)."""
+def run_hd(event: str, plan=None, quiet: bool = False) -> str:
+    """Rend en HD le storyboard actuel (ou celui donné) et seulement lui. Retourne le chemin du Reel."""
+    plan = plan or plan_path(event)
     try:
         with LOCK:
             STATE.update(etape="travail", tache="hd", progress=0.02, event=event, resultat=None, erreur="", log=[])
@@ -340,16 +342,98 @@ def run_hd(event: str) -> None:
                 log(f"Rendu HD : plan {k}/{n}")
             elif line.startswith("->"):
                 out.append(line[2:].split(" (")[0].strip())
-        _gc("rendu", plan_path(event), on_line=prog)
+        _gc("rendu", plan, on_line=prog)
         reel = out[-1] if out else ""
         with LOCK:
             STATE.update(etape="fini", progress=1.0, resultat={"reel": reel, "dossier": str(Path(reel).parent)})
         log("Reel HD prêt !")
-        notify("Groove Cut", f"Ton Reel HD est prêt ({Path(event).name})")
+        if not quiet:
+            notify("Groove Cut", f"Ton Reel HD est prêt ({Path(event).name})")
+        return reel
     except Exception as e:  # noqa: BLE001
         with LOCK:
             STATE.update(etape="erreur", erreur="rendu HD : " + _rerr(e))
-        notify("Groove Cut", "Problème pendant le rendu HD, ouvre l'app pour voir le détail.")
+        if not quiet:
+            notify("Groove Cut", "Problème pendant le rendu HD, ouvre l'app pour voir le détail.")
+        raise
+
+
+# --- File d'attente HD : on prépare plusieurs Reels, le Mac les rend un par un (même la nuit). ---
+FILE = SUP / "file.json"
+QLOCK = threading.Lock()
+QUEUE = {"marche": False}
+
+
+def file_lire() -> list:
+    try:
+        return json.loads(FILE.read_text(encoding="utf-8")) if FILE.exists() else []
+    except ValueError:
+        return []
+
+
+def file_ecrire(items: list) -> None:
+    SUP.mkdir(parents=True, exist_ok=True)
+    tmp = FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(FILE)
+
+
+def file_ajouter(event: str) -> dict:
+    src = plan_path(event)
+    p = json.loads(src.read_text(encoding="utf-8"))
+    dest = src.parent / "file"
+    dest.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    snap = dest / f"{stamp}_{p['label']}.json"
+    shutil.copy2(src, snap)  # instantané : tu peux continuer à modifier le storyboard
+    item = {"id": snap.stem, "plan": str(snap), "event": event, "nom": p["nom"], "duree": p["duree"], "format": p.get("format", "9:16"),
+            "plans": len(p["plans"]), "statut": "attente", "reel": "", "erreur": "", "ajoute": time.strftime("%H:%M")}
+    with QLOCK:
+        items = file_lire()
+        items.append(item)
+        file_ecrire(items)
+    return item
+
+
+def file_maj(id_: str, **kw) -> None:
+    with QLOCK:
+        items = file_lire()
+        for it in items:
+            if it["id"] == id_:
+                it.update(kw)
+        file_ecrire(items)
+
+
+def run_file() -> None:
+    """Rend tous les Reels en attente, l'un après l'autre ; chacun est ajouté à la bibliothèque."""
+    caf = None
+    if sys.platform == "darwin":  # empêche la mise en veille pendant la file (l'écran peut s'éteindre)
+        try:
+            caf = subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+        except OSError:
+            caf = None
+    faits, rates = 0, 0
+    try:
+        while True:
+            items = [i for i in file_lire() if i["statut"] == "attente"]
+            if not items or not QUEUE["marche"]:
+                break
+            it = items[0]
+            file_maj(it["id"], statut="en cours")
+            try:
+                reel = run_hd(it["event"], it["plan"], quiet=True)
+                e = valider(reel)
+                file_maj(it["id"], statut="fait", reel=reel, biblio=e["id"])
+                faits += 1
+            except Exception as ex:  # noqa: BLE001
+                file_maj(it["id"], statut="erreur", erreur=str(ex)[:300])
+                rates += 1
+    finally:
+        QUEUE["marche"] = False
+        if caf:
+            caf.terminate()
+    if faits or rates:
+        notify("Groove Cut", f"File terminée : {faits} Reel(s) HD dans ta bibliothèque" + (f", {rates} en erreur" if rates else ""))
 
 
 def plan_public(event: str):
@@ -358,15 +442,54 @@ def plan_public(event: str):
         return None
     p = json.loads(f.read_text(encoding="utf-8"))
     ap = f.parent / "apercu.mp4"
+    favs = moments_lire(event, "favoris.json")
+    deja = moments_lire(event, "utilises.json")
+
+    def est(lst, x):
+        return any(m["clip"] == x["clip"] and abs(m["start"] - x["start"]) < 1.0 for m in lst)
     return {"nom": p["nom"], "style": p["style"], "duree": p["duree"], "variante": p["variante"],
             "bpm": p["bpm"], "son": Path(p["son"]["src"]).stem if p["son"]["externe"] else "",
             "reserve": len(p["reserve"]), "parties": len(p.get("sections") or [1]),
             "apercu": str(ap) if ap.exists() and ap.stat().st_mtime >= f.stat().st_mtime else "",
             "plans": [{"type": x["type"], "a": x["a"], "b": x["b"], "mode": x.get("mode"),
-                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "partie": x.get("partie", 0)} for x in p["plans"]]}
+                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "partie": x.get("partie", 0), "favori": est(favs, x)} for x in p["plans"]],
+            "format": p.get("format", "9:16"), "favoris": len(favs), "deja": len(deja)}
 
 
 PLAN_LOCK = threading.Lock()
+
+
+def moments_lire(event: str, name: str) -> list:
+    f = Path(event) / "groovecut" / name
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.exists() else []
+    except ValueError:
+        return []
+
+
+def moments_ecrire(event: str, name: str, items: list) -> None:
+    f = Path(event) / "groovecut" / name
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+def favori_basculer(event: str, k: int) -> bool:
+    p = json.loads(plan_path(event).read_text(encoding="utf-8"))
+    x = p["plans"][k]
+    favs = moments_lire(event, "favoris.json")
+    keep = [m for m in favs if not (m["clip"] == x["clip"] and abs(m["start"] - x["start"]) < 1.0)]
+    on = len(keep) == len(favs)
+    if on:
+        keep.append({"clip": x["clip"], "start": x["start"], "dur": round(x["b"] - x["a"], 3)})
+    moments_ecrire(event, "favoris.json", keep)
+    return on
+
+
+def _sans_trace(fn, *a):
+    try:
+        fn(*a)
+    except Exception:  # noqa: BLE001  l'erreur est déjà affichée dans l'app
+        pass
 
 
 def reglages() -> dict:
@@ -423,13 +546,21 @@ def valider(reel: str) -> dict:
     stem = re.sub(r"[^\w\-]+", "-", f"{stamp}_{event}_{style}").strip("-")
     shutil.copy2(src, dest / (stem + ".mp4"))
     plan = {}
-    pf = src.parents[1] / "plan" / "plan.json"
+    pf = src.parent / ".plans" / (src.stem + ".json")
+    if not pf.exists():
+        pf = src.parents[1] / "plan" / "plan.json"
     if pf.exists():
         try:
             plan = json.loads(pf.read_text(encoding="utf-8"))
         except ValueError:
             pass
+    if plan.get("plans") and plan.get("event"):  # ces moments ne reviendront plus dans les prochains montages
+        deja = moments_lire(plan["event"], "utilises.json")
+        deja += [{"clip": x["clip"], "start": x["start"], "dur": round(x["b"] - x["a"], 3), "reel": stem}
+                 for x in plan["plans"]]
+        moments_ecrire(plan["event"], "utilises.json", deja)
     e = {"fichier": stem + ".mp4", "event": event, "valide_le": time.strftime("%Y-%m-%d %H:%M"),
+         "format": plan.get("format", "9:16"),
          "style": plan.get("nom", style), "duree": plan.get("duree"),
          "son": Path(plan["son"]["src"]).stem if plan.get("son", {}).get("externe") else "musique de l'event",
          "statut": {"insta": False, "tiktok": False}, "habille": "", "habillage": {}, "post": {}}
@@ -516,6 +647,8 @@ class Handler(BaseHTTPRequestHandler):
             subprocess.run(["open", str(SONS)], check=False)
             self._json({"ok": True})
         elif u.path in ("/api/preparer", "/api/hd"):
+            if QUEUE["marche"]:
+                return self._json({"ok": False, "erreur": "la file d'attente HD tourne : mets-la en pause ou attends la fin"}, 409)
             if STATE["etape"] in ("travail", "installation"):
                 msg = "un traitement est déjà en cours" if STATE["etape"] == "travail" else "installation en cours, patiente"
                 return self._json({"ok": False, "erreur": msg}, 409)
@@ -525,11 +658,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/hd":
                 if not plan_path(ev).exists():
                     return self._json({"ok": False, "erreur": "prépare d'abord le montage"}, 400)
-                threading.Thread(target=run_hd, daemon=True, args=(ev,)).start()
+                threading.Thread(target=lambda: _sans_trace(run_hd, ev), daemon=True).start()
             else:
                 style = q.get("style", "A") if q.get("style", "A") in ("A", "B", "C") else "A"
                 threading.Thread(target=run_preparer, daemon=True, args=(
-                    ev, min(120.0, max(10.0, float(q.get("duree", 20)))), style, q.get("son", ""), int(q.get("variante", 0)))).start()
+                    ev, min(120.0, max(10.0, float(q.get("duree", 20)))), style, q.get("son", ""), int(q.get("variante", 0)),
+                    "16:9" if q.get("format") == "16:9" else "9:16")).start()
             self._json({"ok": True})
         elif u.path == "/api/plan":
             self._json({"plan": plan_public(q.get("event", ""))})
@@ -554,6 +688,44 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "erreur": str(e)}, 500)
             finally:
                 PLAN_LOCK.release()
+        elif u.path == "/api/favori":
+            ev = q.get("event", "")
+            if not plan_path(ev).exists():
+                return self._json({"ok": False, "erreur": "pas de storyboard"}, 400)
+            try:
+                on = favori_basculer(ev, int(q.get("case", 0)))
+            except (IndexError, ValueError):
+                return self._json({"ok": False, "erreur": "case inconnue"}, 400)
+            self._json({"ok": True, "favori": on, "plan": plan_public(ev)})
+        elif u.path == "/api/moments_reset":
+            ev = q.get("event", "")
+            if ev and Path(ev).is_dir():
+                moments_ecrire(ev, "utilises.json", [])
+            self._json({"ok": True, "plan": plan_public(ev) if ev else None})
+        elif u.path == "/api/file":
+            act = q.get("action", "")
+            if act == "ajouter":
+                ev = q.get("event", "")
+                if not plan_path(ev).exists():
+                    return self._json({"ok": False, "erreur": "prépare d'abord le montage"}, 400)
+                file_ajouter(ev)
+            elif act == "retirer":
+                with QLOCK:
+                    file_ecrire([i for i in file_lire() if not (i["id"] == q.get("id") and i["statut"] != "en cours")])
+            elif act == "vider":
+                with QLOCK:
+                    file_ecrire([i for i in file_lire() if i["statut"] in ("attente", "en cours")])
+            elif act == "lancer":
+                if QUEUE["marche"]:
+                    pass
+                elif STATE["etape"] in ("travail", "installation"):
+                    return self._json({"ok": False, "erreur": "un traitement est déjà en cours, réessaie à la fin"}, 409)
+                else:
+                    QUEUE["marche"] = True
+                    threading.Thread(target=run_file, daemon=True).start()
+            elif act == "pause":
+                QUEUE["marche"] = False  # le Reel en cours se termine, la file s'arrête ensuite
+            self._json({"ok": True, "marche": QUEUE["marche"], "items": file_lire()})
         elif u.path == "/api/valider":
             try:
                 self._json({"ok": True, "entree": valider(q.get("reel", ""))})
@@ -685,6 +857,12 @@ def main():
     global RUNNING_ID
     SUP.mkdir(parents=True, exist_ok=True)
     RUNNING_ID = code_id()
+    items = file_lire()
+    if any(i["statut"] == "en cours" for i in items):  # l'app a été quittée pendant un rendu
+        for i in items:
+            if i["statut"] == "en cours":
+                i["statut"] = "attente"
+        file_ecrire(items)
     threading.Thread(target=check_update, daemon=True).start()
     if not env_ok():
         def first():

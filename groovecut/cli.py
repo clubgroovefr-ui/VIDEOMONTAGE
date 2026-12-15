@@ -188,8 +188,16 @@ def cmd_plan(a):
     _check_ffmpeg()
     event = Path(a.event).expanduser().resolve()
     clips, scores, extracts = _load_event(event)
+    gc = event / "groovecut"
+
+    def lire(name):
+        try:
+            return json.loads((gc / name).read_text(encoding="utf-8")) if (gc / name).exists() else []
+        except ValueError:
+            return []
     plan = reels.plan_reel(clips, scores, extracts, total=a.duree, style=a.style, variante=a.variante,
-                           son=a.son, son_debut=a.son_debut)
+                           son=a.son, son_debut=a.son_debut, fmt=a.format,
+                           favoris=lire("favoris.json"), utilises=lire("utilises.json"))
     byname = {c.name: c for c in clips}
     used = {p["clip"] for p in plan["plans"]} | {r["clip"] for r in plan["reserve"]}
     plan["clips"] = {n: _clip_to_dict(byname[n]) for n in used}
@@ -218,9 +226,14 @@ def cmd_rendu(a):
     else:
         rdir = Path(plan["event"]) / "groovecut" / "reels"
         stamp = time.strftime("%Y%m%d-%H%M%S")
-        out = Path(a.sortie) if a.sortie else rdir / f"reel_{plan['label']}_{stamp}.mp4"
+        tag = "_16x9" if plan.get("format") == "16:9" else ""
+        out = Path(a.sortie) if a.sortie else rdir / f"reel_{plan['label']}{tag}_{stamp}.mp4"
     t0 = time.time()
     info = reels.render_plan(plan, byname, out, apercu=a.apercu)
+    if not a.apercu:  # garde le storyboard exact de ce rendu (sert à ne pas réutiliser ses moments)
+        side = out.parent / ".plans"
+        side.mkdir(parents=True, exist_ok=True)
+        (side / (out.stem + ".json")).write_text(json.dumps(plan, ensure_ascii=False), encoding="utf-8")
     print(f"-> {out} ({info['plans']} plans, {time.time() - t0:.0f} s)")
 
 
@@ -284,6 +297,7 @@ def main(argv=None):
     pl.add_argument("--style", choices=list(reels.STYLES), default="A", help="A best-of, B énergie, C ambiance")
     pl.add_argument("--duree", type=float, default=20.0)
     pl.add_argument("--variante", type=int, default=0, help="numéro de proposition (0, 1, 2…)")
+    pl.add_argument("--format", choices=["9:16", "16:9"], default="9:16", help="9:16 Reel/TikTok ou 16:9 horizontal")
     pl.add_argument("--son", nargs="*")
     pl.add_argument("--son-debut", type=float, default=None)
     pl.add_argument("--sortie")

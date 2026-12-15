@@ -12,7 +12,16 @@ from pathlib import Path
 
 W, H = 1080, 1920
 # Zones masquées par l'interface (union Instagram Reels + TikTok, arrondie vers le haut).
-SAFE = {"top": 220, "bottom": 330, "left": 60, "right": 130}
+SAFE_VERTICAL = {"top": 220, "bottom": 330, "left": 60, "right": 130}
+SAFE_HORIZONTAL = {"top": 60, "bottom": 90, "left": 90, "right": 90}  # marges de titrage classiques
+SAFE = dict(SAFE_VERTICAL)
+
+
+def _dims(w: int, h: int) -> None:
+    global W, H
+    W, H = w, h
+    SAFE.clear()
+    SAFE.update(SAFE_HORIZONTAL if w > h else SAFE_VERTICAL)
 
 FONTS = [
     "/System/Library/Fonts/Supplemental/Arial Black.ttf",
@@ -93,15 +102,15 @@ def overlays(cfg: dict, folder: Path) -> dict:
     base.save(out["base"])
     if cfg.get("accroche"):
         hook = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-        _text(hook, cfg["accroche"], 84, 640, max_w, stroke=7)
+        _text(hook, cfg["accroche"], 84, int(H * 0.333), max_w, stroke=7)
         out["hook"] = folder / "hook.png"
         hook.save(out["hook"])
     if cfg.get("fin"):
         end = Image.new("RGBA", (W, H), (0, 0, 0, 0))
         if cfg.get("logo") and Path(cfg["logo"]).exists():
-            _logo(end, cfg["logo"], 460, W // 2, 830, center=True)
+            _logo(end, cfg["logo"], 460, W // 2, int(H * 0.432), center=True)
         if cfg.get("fin_texte"):
-            _text(end, cfg["fin_texte"], 58, 1180, max_w, stroke=5)
+            _text(end, cfg["fin_texte"], 58, int(H * 0.615) if H > W else int(H * 0.78), max_w, stroke=5)
         out["end"] = folder / "end.png"
         end.save(out["end"])
     return out
@@ -113,9 +122,17 @@ def duration(path: str) -> float:
     return float(r.stdout.strip())
 
 
+def _size(path: str) -> tuple:
+    r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
+                        "-of", "csv=p=0", path], capture_output=True, text=True, check=True)
+    w, h = r.stdout.strip().split(",")[:2]
+    return int(w), int(h)
+
+
 def habiller(src: str, dst: str, cfg: dict) -> str:
     """cfg : logo (chemin png), accroche, ligne, fin (bool), fin_texte, accroche_duree (s), fin_duree (s)."""
     dur = duration(src)
+    _dims(*_size(src))
     hook_d = float(cfg.get("accroche_duree", 2.5))
     end_d = float(cfg.get("fin_duree", 1.8)) if cfg.get("fin") else 0.0
     t_end = max(0.0, dur - end_d)

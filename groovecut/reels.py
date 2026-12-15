@@ -46,6 +46,24 @@ def _best_window(z: Dict[str, np.ndarray], a: float, b: float, d: float) -> floa
     return (ia + int(np.argmax(c))) * HOP
 
 
+def _best_window_libre(z, a: float, b: float, d: float, clip: str, evite: list) -> float:
+    """Comme _best_window, mais en évitant les passages déjà utilisés (repli sur le meilleur sinon)."""
+    tot = z["total"]
+    ia, ib, n = int(a / HOP), int(b / HOP), max(1, int(d / HOP))
+    if ib - ia <= n or not evite:
+        return _best_window(z, a, b, d)
+    c = np.convolve(tot[ia:ib], np.ones(n) / n, mode="valid").astype(float)
+    for m in evite:
+        if m["clip"] != clip:
+            continue
+        lo = int((m["start"] - d - 1) / HOP) - ia
+        hi = int((m["start"] + m["dur"] + 1) / HOP) - ia
+        c[max(0, lo):max(0, hi)] = -np.inf
+    if not np.isfinite(c).any():
+        return _best_window(z, a, b, d)
+    return (ia + int(np.argmax(c))) * HOP
+
+
 def _frames(clip: Clip, start: float, dur: float, w: int, h: int, fps: float) -> np.ndarray:
     out = subprocess.run(
         ["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-i", str(clip.analysis_path), "-map", "0:v:0",
@@ -133,6 +151,14 @@ def framing(clip: Clip, start: float, dur: float) -> tuple:
 def _crop_filter(clip: Clip, mode: str, cx: float, w: int = W, h: int = H) -> str:
     vw = clip.hq_width or clip.width
     vh = clip.hq_height or clip.height
+    if mode == "plein" or w > h:  # format horizontal 16:9
+        if vw and vh and vh > vw:  # rush vertical : posé au centre sur la même image floutée
+            bw, bh = max(2, w // 4) // 2 * 2, max(2, h // 4) // 2 * 2
+            r = max(2, min(12, bh // 8))
+            return (f"split[a][b];[a]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},"
+                    f"boxblur={r}:2,eq=brightness=-0.08,scale={w}:{h}[bg];"
+                    f"[b]scale=-2:{h}:flags=lanczos[fg];[bg][fg]overlay=(W-w)/2:0")
+        return f"scale={w}:{h}:force_original_aspect_ratio=increase:flags=lanczos,crop={w}:{h}"
     if vw and vh and vh >= vw:  # déjà vertical
         return f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
     if mode == "large":
@@ -151,14 +177,20 @@ def _crop_filter(clip: Clip, mode: str, cx: float, w: int = W, h: int = H) -> st
 APERCU_W, APERCU_H = 360, 640
 
 
-def _render_shot(shot: Shot, frames: int, dst: Path, fade_out: bool = False, apercu: bool = False) -> None:
+FORMATS = {"9:16": {"hd": (W, H), "apercu": (APERCU_W, APERCU_H), "vignette": (180, 320)},
+           "16:9": {"hd": (1920, 1080), "apercu": (640, 360), "vignette": (320, 180)}}
+
+
+def _render_shot(shot: Shot, frames: int, dst: Path, fade_out: bool = False, apercu: bool = False,
+                 fmt: str = "9:16") -> None:
+    size = FORMATS.get(fmt, FORMATS["9:16"])
     if apercu:
         src = str(shot.clip.analysis_path)
-        vf = _crop_filter(shot.clip, shot.mode, shot.cx, APERCU_W, APERCU_H)
+        vf = _crop_filter(shot.clip, shot.mode, shot.cx, *size["apercu"])
         enc = ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "30"]
     else:
         src = str(shot.clip.hq_path or shot.clip.analysis_path)
-        vf = _crop_filter(shot.clip, shot.mode, shot.cx)
+        vf = _crop_filter(shot.clip, shot.mode, shot.cx, *size["hd"])
         enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
     vf += f",fps={FPS},setsar=1"
     if fade_out:
@@ -320,8 +352,13 @@ def _n_parties(total: float) -> int:
     return 1 if total <= LONG else int(min(6, max(2, round(total / 24))))
 
 
+def _chevauche(clip: str, a: float, b: float, moments: list, marge: float = 1.0) -> bool:
+    return any(m["clip"] == clip and a < m["start"] + m["dur"] + marge and b > m["start"] - marge for m in moments)
+
+
 def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float = 20.0, style: str = "A",
-              variante: int = 0, son=None, son_debut: Optional[float] = None, log=print) -> dict:
+              variante: int = 0, son=None, son_debut: Optional[float] = None, log=print,
+              fmt: str = "9:16", favoris: Optional[list] = None, utilises: Optional[list] = None) -> dict:
     """Prépare un Reel sans le rendre : musique, cases, plan choisi pour chaque case, plans de réserve.
 
     Format court (<= 30 s) : un passage, un drop. Format long : plusieurs parties dans l'ordre de la soirée,
@@ -329,8 +366,17 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
     """
     sons = [son] if isinstance(son, str) else list(son or [])
     byname = {c.name: c for c in clips}
+    favoris = [f for f in (favoris or []) if f.get("clip") in byname]
+    utilises = [u for u in (utilises or []) if u.get("clip") in byname]
     ranked = sorted(extracts, key=lambda e: -e.score)
     label, bps, nom = STYLES.get(style, STYLES["A"])
+    horiz = fmt == "16:9"
+
+    def cadrer(sh):
+        if horiz:
+            sh.mode, sh.cx = "plein", 0.5
+        else:
+            sh.mode, sh.cx = framing(sh.clip, sh.start, sh.dur)
     if total > LONG:
         bps *= 2  # format long : un rythme plus posé, qui laisse respirer les images
     n_sec = _n_parties(total)
@@ -360,7 +406,10 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
     else:
         for n in range(n_sec, 0, -1):
             sec = total / n
-            bl = _beds(clips, scores, ranked, sec, n + 2, [], None, log)
+            bl = _beds(clips, scores, ranked, sec, n + 2 + len(utilises), [], None, log)
+            neufs = [b for b in bl if not _chevauche(b["sync"], b["start"], b["start"] + sec, utilises)]
+            if len(neufs) >= n:
+                bl = neufs
             if len(bl) >= n:
                 break
         if not bl:
@@ -412,10 +461,25 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
         cands.append(e)
     if not cands:
         raise SystemExit("Aucun moment fort trouvé.")
-    off = (variante * n_free) % len(cands)
-    cands = cands[off:] + cands[:off]
+    if utilises:
+        neufs = [e for e in cands if not _chevauche(e.clip, e.start, e.end, utilises)]
+        deja = [e for e in cands if _chevauche(e.clip, e.start, e.end, utilises)]
+        if len(neufs) < n_free:
+            log(f"  Peu de moments jamais postés ({len(neufs)}) : quelques moments déjà validés sont réutilisés.")
+        cands = neufs
+    else:
+        deja = []
+    off = (variante * n_free) % max(1, len(cands))
+    cands = cands[off:] + cands[:off] + deja
     pool = []
+    for f in favoris:  # tes favoris passent en premier (sauf s'ils sont déjà dans un Reel validé)
+        if not _chevauche(f["clip"], f["start"], f["start"] + f.get("dur", step), utilises):
+            pool.append((99.0, Shot(byname[f["clip"]], float(f["start"]), step)))
+    if pool:
+        log(f"  {len(pool)} moment(s) favori(s) utilisé(s) en priorité.")
     for e in cands:  # format long : un extrait assez long donne deux plans différents
+        if favoris and _chevauche(e.clip, e.start, e.end, favoris, marge=0.0):
+            continue  # déjà pris comme favori
         k = 2 if (total > LONG and e.end - e.start >= 2.5 * step) else 1
         for j in range(k):
             a = e.start + j * (e.end - e.start) / k
@@ -426,7 +490,7 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
     used, reserve = pool[:n_free], pool[n_free:]
     log(f"  Reel {nom} : recadrage de {len(used)} plans…")
     for _, s in used:
-        s.mode, s.cx = framing(s.clip, s.start, s.dur)
+        cadrer(s)
 
     # 4. Ordre : par partie (chronologique si format long), montée avant le drop, le plus fort après.
     if len(sections) > 1:
@@ -451,14 +515,17 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
         if t == "sync":
             c = byname[sec["sync"]]
             sh = Shot(c, sec["start"] + s["rel"], b - a)
-            sh.mode, sh.cx = framing(c, sh.start, sh.dur)
+            cadrer(sh)
             d = _shot_dict(sh)
         elif t == "ralenti":
             sc = slows[slow_k % len(slows)]
             slow_k += 1
-            st = _best_window(scores[sc.name], 0.5, max(0.5, sc.duration - 0.5), 4.0) if sc.name in scores else 0.5
-            sh = Shot(sc, st, max(4.0, b - a))
-            sh.mode, sh.cx = framing(sc, st, sh.dur)
+            dd = max(4.0, b - a)
+            st = (_best_window_libre(scores[sc.name], 0.5, max(0.5, sc.duration - 0.5), dd, sc.name,
+                                     utilises + [x for x in out if x["clip"] == sc.name])
+                  if sc.name in scores else 0.5)
+            sh = Shot(sc, st, dd)
+            cadrer(sh)
             d = _shot_dict(sh)
         else:
             try:
@@ -470,7 +537,7 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
         out.append(d)
     first = sections[0]
     return {
-        "version": 2, "style": style, "nom": nom, "label": label, "bps": bps, "duree": total, "variante": variante,
+        "version": 2, "format": fmt, "style": style, "nom": nom, "label": label, "bps": bps, "duree": total, "variante": variante,
         "son": {"src": first["src"], "start": first["start"],
                 "drop_at": first["drops"][0] if first["drops"] else None, "externe": bool(sons)},
         "sections": [{k: v for k, v in sec.items()} for sec in sections],
@@ -483,7 +550,8 @@ def edit_plan(plan: dict, byname: Dict[str, Clip], k: int, action: str) -> dict:
     """Modifie une case : 'changer' (plan suivant de la réserve), 'retirer' (idem, sans le remettre), 'cadrage'."""
     p = plan["plans"][k]
     if action == "cadrage":
-        p["mode"] = "large" if p.get("mode") == "serre" else "serre"
+        if p.get("mode") != "plein":
+            p["mode"] = "large" if p.get("mode") == "serre" else "serre"
         return plan
     if action not in ("changer", "retirer"):
         raise ValueError(action)
@@ -497,7 +565,10 @@ def edit_plan(plan: dict, byname: Dict[str, Clip], k: int, action: str) -> dict:
         (plan["exclus"] if action == "retirer" else plan["reserve"]).append(old)
     s = _shot(new, byname)
     s.dur = max(s.dur, p["b"] - p["a"])
-    s.mode, s.cx = framing(s.clip, s.start, s.dur)
+    if plan.get("format") == "16:9":
+        s.mode, s.cx = "plein", 0.5
+    else:
+        s.mode, s.cx = framing(s.clip, s.start, s.dur)
     p.update(_shot_dict(s, new.get("score", 0.0)))
     p["type"] = "libre"
     return plan
@@ -516,8 +587,9 @@ def vignettes(plan: dict, byname: Dict[str, Clip], folder: Path) -> dict:
             c = byname[p["clip"]]
             t = p["start"] + min(p["dur"], p["b"] - p["a"]) / 2
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", str(c.analysis_path),
-                            "-map", "0:v:0", "-frames:v", "1", "-vf", _crop_filter(c, p.get("mode", "serre"),
-                                                                                   p.get("cx", 0.5), 180, 320),
+                            "-map", "0:v:0", "-frames:v", "1", "-vf", _crop_filter(
+                                c, p.get("mode", "serre"), p.get("cx", 0.5),
+                                *FORMATS.get(plan.get("format", "9:16"), FORMATS["9:16"])["vignette"]),
                             "-q:v", "4", str(dst)], check=False)
         p["vignette"] = str(dst)
         keep.add(name)
@@ -543,7 +615,8 @@ def render_plan(plan: dict, byname: Dict[str, Clip], out: Path, apercu: bool = F
         for k, p in enumerate(plan["plans"]):
             frames = max(1, int(round(p["b"] * FPS)) - int(round(p["a"] * FPS)))
             dst = tmp / f"{k:03d}.mp4"
-            _render_shot(_shot(p, byname), frames, dst, fade_out=(k == n - 1), apercu=apercu)
+            _render_shot(_shot(p, byname), frames, dst, fade_out=(k == n - 1), apercu=apercu,
+                         fmt=plan.get("format", "9:16"))
             parts.append(dst)
             if not apercu:
                 log(f"  [{k + 1}/{n}] plan rendu")
