@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.11.0"
+VERSION = "0.12.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -485,6 +485,151 @@ def favori_basculer(event: str, k: int) -> bool:
     return on
 
 
+# --- Import direct d'une carte SD / d'un Pocket 3 branché ---
+IMPORT_EXT = {".mp4", ".mov", ".lrf", ".aac"}
+VOLUMES = Path("/Volumes")
+
+
+def _volumes() -> list:
+    if not VOLUMES.exists():
+        return []
+    out = []
+    for d in sorted(VOLUMES.iterdir()):
+        if d.is_dir() and not d.name.startswith(".") and d.name not in ("Macintosh HD", "Recovery", "Preboot"):
+            out.append(d)
+    return out
+
+
+def _date_event(name: str) -> str:
+    """DJI_20261122001017_... -> 2026-11-21 : avant 8 h du matin, c'est la soirée de la veille."""
+    m = re.match(r"DJI_(\d{4})(\d{2})(\d{2})(\d{2})", name)
+    if not m:
+        return time.strftime("%Y-%m-%d")
+    import datetime
+    d = datetime.datetime(int(m.group(1)), int(m.group(2)), int(m.group(3)), int(m.group(4)))
+    if d.hour < 8:
+        d -= datetime.timedelta(days=1)
+    return d.strftime("%Y-%m-%d")
+
+
+def carte_fichiers(vol: Path) -> list:
+    dcim = vol / "DCIM"
+    if not dcim.is_dir():
+        return []
+    files = []
+    try:
+        for f in dcim.rglob("*"):
+            if f.is_file() and not f.name.startswith(".") and f.suffix.lower() in IMPORT_EXT:
+                files.append(f)
+    except OSError:
+        pass
+    return sorted(files)
+
+
+def cartes() -> list:
+    out = []
+    for v in _volumes():
+        files = carte_fichiers(v)
+        vids = [f for f in files if f.suffix.lower() in (".mp4", ".mov")]
+        if not vids:
+            continue
+        dates = sorted({_date_event(f.name) for f in vids})
+        out.append({"nom": v.name, "chemin": str(v), "rushs": len(vids),
+                    "taille": sum(f.stat().st_size for f in files), "dates": dates,
+                    "proxys": sum(1 for f in files if f.suffix.lower() == ".lrf")})
+    return out
+
+
+def destinations(exclure: str = "") -> list:
+    out = []
+    for v in _volumes():
+        if str(v) == exclure or (v / "DCIM").is_dir() or not os.access(str(v), os.W_OK):
+            continue
+        try:
+            libre = shutil.disk_usage(str(v)).free
+        except OSError:
+            continue
+        out.append({"nom": v.name, "chemin": str(v), "libre": libre})
+    home = Path.home() / "Movies" / "Groove Cut Rushs"
+    try:
+        out.append({"nom": "Mac (Vidéos › Groove Cut Rushs)", "chemin": str(home),
+                    "libre": shutil.disk_usage(str(Path.home())).free})
+    except OSError:
+        pass
+    return out
+
+
+def run_import(carte: str, dest: str, nom: str, analyser: bool) -> None:
+    """Copie les rushs (vidéo HQ, proxy .LRF, son .AAC des ralentis) à plat dans <dest>/<nom>.
+
+    Rien n'est effacé de la carte. Un fichier déjà présent (même nom, même taille) n'est pas recopié.
+    """
+    try:
+        with LOCK:
+            STATE.update(etape="travail", tache="import", progress=0.0, event=nom, resultat=None, erreur="", log=[])
+        files = carte_fichiers(Path(carte))
+        if not files:
+            raise RuntimeError("aucun rush trouvé sur la carte")
+        ev = Path(dest) / nom
+        ev.mkdir(parents=True, exist_ok=True)
+        todo, deja = [], 0
+        for f in files:
+            t = ev / f.name
+            if t.exists() and t.stat().st_size == f.stat().st_size:
+                deja += 1
+                continue
+            if t.exists():  # même nom, autre fichier (2e caméra) : on garde les deux
+                t = ev / f"{f.stem}_cam2{f.suffix}"
+                if t.exists() and t.stat().st_size == f.stat().st_size:
+                    deja += 1
+                    continue
+            todo.append((f, t))
+        total = sum(f.stat().st_size for f, _ in todo)
+        libre = shutil.disk_usage(str(ev)).free
+        if total > libre - 2 * 1024 ** 3:
+            raise RuntimeError(f"pas assez de place sur la destination : il faut {total / 1e9:.1f} Go, "
+                               f"il reste {libre / 1e9:.1f} Go")
+        log(f"Import de {len(todo)} fichiers ({total / 1e9:.1f} Go)" + (f", {deja} déjà présents" if deja else ""))
+        done, t0 = 0, time.time()
+        for i, (f, t) in enumerate(todo, 1):
+            tmp = t.with_name("." + t.name + ".part")
+            with open(f, "rb") as src, open(tmp, "wb") as dst:
+                while True:
+                    buf = src.read(8 << 20)
+                    if not buf:
+                        break
+                    dst.write(buf)
+                    done += len(buf)
+                    el = time.time() - t0
+                    STATE["progress"] = (0.9 if analyser else 1.0) * done / max(1, total)
+                    reste = (total - done) / (done / el) if done and el > 1 else 0
+                    STATE["message"] = (f"Copie {i}/{len(todo)} · {done / 1e9:.1f}/{total / 1e9:.1f} Go"
+                                        + (f" · encore ~{reste / 60:.0f} min" if reste > 60 else ""))
+            if tmp.stat().st_size != f.stat().st_size:
+                tmp.unlink()
+                raise RuntimeError(f"copie incomplète de {f.name} (carte retirée ?)")
+            shutil.copystat(f, tmp)
+            tmp.replace(t)
+        log(f"Copie terminée : {len(todo)} fichiers dans {ev}")
+        f_ = SUP / "dossiers.json"
+        cur = json.loads(f_.read_text()) if f_.exists() else []
+        if str(ev) not in cur:
+            f_.write_text(json.dumps([str(ev)] + cur))
+        r = reglages()
+        r["import_dest"] = dest
+        REGLAGES.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
+        with LOCK:
+            STATE.update(etape="fini", progress=1.0, event=str(ev), resultat={"event": str(ev), "copies": len(todo),
+                                                                             "deja": deja, "analyser": analyser})
+        notify("Groove Cut", f"Import terminé : {nom}. Tu peux éjecter la carte.")
+        if analyser:
+            run_preparer(str(ev), 20.0, "A", "", 0)
+    except Exception as e:  # noqa: BLE001
+        with LOCK:
+            STATE.update(etape="erreur", erreur="import : " + _rerr(e))
+        notify("Groove Cut", "Problème pendant l'import, ouvre l'app pour voir le détail.")
+
+
 def _sans_trace(fn, *a):
     try:
         fn(*a)
@@ -702,6 +847,28 @@ class Handler(BaseHTTPRequestHandler):
             if ev and Path(ev).is_dir():
                 moments_ecrire(ev, "utilises.json", [])
             self._json({"ok": True, "plan": plan_public(ev) if ev else None})
+        elif u.path == "/api/cartes":
+            cs = cartes()
+            r = reglages()
+            self._json({"cartes": cs, "destinations": destinations(cs[0]["chemin"] if cs else ""),
+                        "defaut": r.get("import_dest", "")})
+        elif u.path == "/api/importer":
+            if STATE["etape"] in ("travail", "installation") or QUEUE["marche"]:
+                return self._json({"ok": False, "erreur": "un traitement est en cours, réessaie à la fin"}, 409)
+            carte, dest = q.get("carte", ""), q.get("dest", "")
+            nom = re.sub(r"[/:\\]+", "-", q.get("nom", "").strip()).strip(". ")
+            if not nom or not Path(carte, "DCIM").is_dir():
+                return self._json({"ok": False, "erreur": "carte ou nom d'event manquant"}, 400)
+            if not dest:
+                return self._json({"ok": False, "erreur": "choisis où ranger les rushs"}, 400)
+            threading.Thread(target=run_import, daemon=True, args=(carte, dest, nom, q.get("analyser") == "1")).start()
+            self._json({"ok": True})
+        elif u.path == "/api/ejecter":
+            c = q.get("carte", "")
+            if c.startswith("/Volumes/") and Path(c, "DCIM").is_dir():
+                r = subprocess.run(["diskutil", "eject", c], capture_output=True, text=True)
+                return self._json({"ok": r.returncode == 0, "erreur": r.stderr.strip()})
+            self._json({"ok": False, "erreur": "carte introuvable"})
         elif u.path == "/api/file":
             act = q.get("action", "")
             if act == "ajouter":

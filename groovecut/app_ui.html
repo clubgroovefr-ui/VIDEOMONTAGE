@@ -70,6 +70,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 
 <!-- ============ CRÉER ============ -->
 <section id="creer" class="tab on">
+<div id="carte" class="panel" style="display:none;border:2px solid var(--acc)"></div>
 <h2>1. Event</h2>
 <div id="events" class="grid"></div>
 <div class="row" style="margin-top:10px"><button class="sec s" onclick="choisir()">Choisir un autre dossier…</button><button class="sec s" onclick="charger()">Actualiser</button></div>
@@ -299,6 +300,33 @@ async function habiller(){
 async function copier(){const t=$('pleg').value+'\n\n'+$('ptag').value; maj('legende',$('pleg').value); maj('hashtags',$('ptag').value);
   try{await navigator.clipboard.writeText(t);$('pmsg2').textContent='Copié ! Colle-le dans Insta ou TikTok.'}catch(e){$('pleg').select();document.execCommand('copy');$('pmsg2').textContent='Copié.'}}
 
+
+/* ---- Import carte / Pocket ---- */
+let CARTES=[], IMPORTING=false, CARTE_OUVERTE='';
+const go=b=>(b/1e9).toFixed(b>1e10?0:1)+' Go';
+async function chargerCartes(){
+  if(IMPORTING||document.activeElement&&document.activeElement.closest&&document.activeElement.closest('#carte'))return;
+  const r=await api('/api/cartes'); CARTES=r.cartes; const box=$('carte');
+  if(!CARTES.length){box.style.display='none';box.innerHTML='';CARTE_OUVERTE='';return}
+  const c=CARTES[0]; if(CARTE_OUVERTE===c.chemin+c.rushs)return; CARTE_OUVERTE=c.chemin+c.rushs;
+  const d=r.destinations, def=d.find(x=>x.chemin===r.defaut)||d.filter(x=>!x.chemin.includes('/Movies/')).sort((a,b)=>b.libre-a.libre)[0]||d[0];
+  box.style.display='block';
+  box.innerHTML=`<div class=row style="justify-content:space-between"><b>📥 Carte branchée : ${c.nom}</b><span class=msg>${c.rushs} rushs · ${c.proxys} proxys · ${go(c.taille)} · ${c.dates.join(', ')}</span></div>
+   <div class="reg" style="margin-top:12px"><label>Nom de l'event</label><input type=text id="inom" value="Event ${c.dates[c.dates.length-1]}" placeholder="ex. NANNA">
+   <label>Ranger sur</label><select id="idest">${d.map(x=>`<option value="${x.chemin}" ${def&&x.chemin===def.chemin?'selected':''}>${x.nom} · ${go(x.libre)} libres</option>`).join('')}</select></div>
+   <div class=row style="margin-top:12px"><button onclick="importer()">Importer${c.taille>2e9?' ('+go(c.taille)+')':''}</button>
+   <label class=chk><input type=checkbox id="ian" checked> puis analyser et préparer un premier storyboard</label>
+   <button class="sec s" onclick="ejecter('${c.chemin}')">Éjecter</button></div>
+   <div class=msg style="margin-top:8px">Rien n'est effacé de la carte. Les fichiers déjà importés ne sont pas recopiés (pratique pour la 2e caméra : même nom d'event).</div>`;
+}
+async function importer(){
+  const c=CARTES[0]; const q=new URLSearchParams({carte:c.chemin,dest:$('idest').value,nom:$('inom').value,analyser:$('ian').checked?'1':'0'});
+  const r=await api('/api/importer?'+q); if(!r.ok){alert(r.erreur);return}
+  IMPORTING=true; $('carte').innerHTML='<b>Import en cours…</b> <span class=msg>la progression s\'affiche en haut.</span>'; poll();
+}
+async function ejecter(c){const r=await api('/api/ejecter?carte='+enc(c)); if(!r.ok)alert('Éjection impossible : '+r.erreur); CARTE_OUVERTE='';chargerCartes()}
+setInterval(chargerCartes,5000);
+
 /* ---- État ---- */
 let avant='', TIMER=null, ENCOURS=false;
 async function poll(){
@@ -311,11 +339,13 @@ async function poll1(){
   etat=s.etape; tache=s.tache; $('ver').innerHTML='v'+s.version+'<br>'+s.code+(s.maj?' · '+s.maj:'');
   $('install').style.display=s.etape==='installation'?'block':'none';
   if(s.etape==='installation'){$('ibar').style.width=(s.progress*100)+'%';$('imsg').textContent=s.message}
-  const T={preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
+  const T={import:'Import de la carte',preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
   const show=s.etape==='travail'||s.etape==='erreur';
   $('job').style.display=show?'block':'none';
   if(show){$('jtitre').textContent=(T[s.tache]||'')+' · '+s.event.split('/').pop().replace('.json','');
     $('bar').style.width=(s.progress*100)+'%'; $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':s.message}
+  if(IMPORTING&&(s.tache==='preparer'||(s.tache==='import'&&s.etape==='fini'))&&s.event.startsWith('/')&&sel!==s.event){sel=s.event;charger()}
+  if(IMPORTING&&(s.etape==='erreur'||(s.etape==='fini'&&(s.tache==='preparer'||(s.tache==='import'&&s.resultat&&!s.resultat.analyser))))){IMPORTING=false;CARTE_OUVERTE='';setTimeout(chargerCartes,500)}
   const cle=s.etape+s.tache+s.event+(s.resultat?JSON.stringify(s.resultat):'');
   if(s.etape==='fini'&&cle!==avant&&avant!==''){
     if(s.tache==='preparer'&&s.event===sel){await chargerPlan();
@@ -328,5 +358,5 @@ async function poll1(){
   avant=cle;
   majBouton(); TIMER=setTimeout(poll, occupe()?1000:3000);
 }
-dessinerReglages(); charger(); chargerSons(); chargerLib(); chargerFile(); poll();
+dessinerReglages(); charger(); chargerSons(); chargerLib(); chargerFile(); chargerCartes(); poll();
 </script></body></html>
