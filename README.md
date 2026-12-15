@@ -44,6 +44,19 @@ groovecut premiere ~/Downloads/selection.json "/Volumes/SSD/2026-08-20_nanna"
 
 Dans Premiere : **Fichier > Importer** le `.xml` → une séquence prête à monter, sur la HQ.
 
+### Reels automatiques (le plus rapide)
+
+```bash
+bash reels_mac.sh "/Volumes/DD ESCU/NANNA"                    # 3 Reels 9:16 de 20 s
+bash reels_mac.sh "/Volumes/DD ESCU/NANNA" --duree 25         # 15 à 30 s
+bash reels_mac.sh "/Volumes/DD ESCU/NANNA" --son ~/son.mp3 --son-debut 42
+```
+
+Chaque Reel : 1080×1920, recadré sur l'action, coupes calées sur les temps de la musique de l'event
+(passage autour du meilleur drop, image synchronisée au moment du drop), fondu de fin.
+3 styles : `A_best-of` (coupe tous les 4 temps), `B_energie` (tous les 2 temps), `C_ambiance` (tous les 8 temps).
+Sortie : `<event>/groovecut/reels/`. CapCut ne sert plus qu'à une retouche (texte, logo) si besoin.
+
 ### Monter dans CapCut
 
 ```bash

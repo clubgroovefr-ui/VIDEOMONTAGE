@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from . import analyze as an
-from . import capcut, premiere, report
+from . import capcut, premiere, reels, report
 from .probe import scan
 from .select import DEFAULT_WEIGHTS, Extract, pick_extracts, score_event
 
@@ -103,6 +103,25 @@ def cmd_capcut(a):
     print(f"\n{len(files)} clips prêts. Dans CapCut : Importer > sélectionne tout le dossier {out}")
 
 
+def cmd_reels(a):
+    _check_ffmpeg()
+    event = Path(a.event).expanduser().resolve()
+    out = event / "groovecut"
+    clips = scan(event)
+    if not clips:
+        sys.exit(f"Aucun rush trouvé dans {event}")
+    print(f"{len(clips)} rushs. Analyse (instantanée si déjà faite)…")
+    feats = {c.name: an.analyze(c, out / "cache") for c in clips}
+    scores = score_event(clips, feats)
+    extracts = pick_extracts(clips, scores, n=60, min_len=3.0, max_len=10.0, gap=6.0, per_clip=12)
+    if not extracts:
+        sys.exit("Aucun moment fort trouvé.")
+    t0 = time.time()
+    res = reels.make_reels(clips, scores, extracts, out / "reels", n_variants=a.variantes,
+                           total=a.duree, son=a.son, son_debut=a.son_debut)
+    print(f"\n{len(res)} Reels prêts en {time.time() - t0:.0f} s dans {out / 'reels'}")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="groovecut", description="Propose des extraits à partir des rushs d'un event.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -134,6 +153,14 @@ def main(argv=None):
     k.add_argument("--leger", action="store_true", help="réencode en 1080p H.264 (plus fluide sur un petit Mac)")
     k.add_argument("--sortie")
     k.set_defaults(func=cmd_capcut)
+
+    r = sub.add_parser("reels", help="fabrique des Reels 9:16 prêts à poster, calés sur la musique")
+    r.add_argument("event")
+    r.add_argument("--variantes", type=int, default=3, help="nombre de Reels (défaut 3)")
+    r.add_argument("--duree", type=float, default=20.0, help="durée d'un Reel en s (15 à 30, défaut 20)")
+    r.add_argument("--son", help="fichier audio à utiliser à la place de la musique de l'event")
+    r.add_argument("--son-debut", type=float, default=0.0, help="début dans le fichier --son (s)")
+    r.set_defaults(func=cmd_reels)
 
     a = p.parse_args(argv)
     a.func(a)
