@@ -140,9 +140,9 @@ def _crop_filter(clip: Clip, mode: str, cx: float) -> str:
         x = f"max(0\\,min(iw-ih\\,{cx:.4f}*iw-ih/2))"
         return (f"split[a][b];[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
                 f"boxblur=12:2,eq=brightness=-0.08,scale={W}:{H}[bg];"
-                f"[b]crop=ih:ih:{x}:0,scale={W}:{W}[fg];[bg][fg]overlay=0:({H}-{W})/2")
+                f"[b]crop=ih:ih:{x}:0,scale={W}:{W}:flags=lanczos[fg];[bg][fg]overlay=0:({H}-{W})/2")
     return (f"crop=ih*9/16:ih:max(0\\,min(iw-ih*9/16\\,{cx:.4f}*iw-ih*9/32)):0,"
-            f"scale={W}:{H}")
+            f"scale={W}:{H}:flags=lanczos")
 
 
 def _render_shot(shot: Shot, frames: int, dst: Path, fade_out: bool = False) -> None:
