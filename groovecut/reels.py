@@ -273,8 +273,13 @@ def _beds(clips, scores, ranked, total, n, sons, son_debut, log) -> list:
     return beds
 
 
-def _slots(total, bpm, phase, bps, drop_at, has_sync, has_slow) -> list:
-    """Découpe le Reel en cases calées sur les temps : [(debut, fin, type)] avec type libre/sync/ralenti."""
+def _slots(total, bpm, phase, bps, drops, has_sync, n_slow) -> list:
+    """Découpe une partie en cases calées sur les temps : [(debut, fin, type)] avec type libre/sync/ralenti.
+
+    drops : positions des drops dans la partie (le 1er peut garder l'image synchro) ; n_slow ralentis,
+    placés chacun juste après un drop.
+    """
+    drops = [d for d in (drops or []) if d is not None]
     step = 60.0 / bpm * bps
     cuts = list(np.arange(phase, total, step))
     if not cuts or cuts[0] > 0.05:
@@ -283,64 +288,126 @@ def _slots(total, bpm, phase, bps, drop_at, has_sync, has_slow) -> list:
     if len(cuts) > 2 and cuts[1] - cuts[0] < step * 0.4:
         del cuts[1]  # pas de micro-plan au tout début
     slots = [[a, b, "libre"] for a, b in zip(cuts[:-1], cuts[1:])]
-    if drop_at is not None and has_sync:
+    if drops and has_sync:
+        d0 = drops[0]
         for s in slots:
-            if s[0] <= drop_at < s[1] or (drop_at <= s[0] < drop_at + step):
+            if s[0] <= d0 < s[1] or (d0 <= s[0] < d0 + step):
                 s[2] = "sync"
-    if has_slow and len(slots) > 3:
+    for i in range(min(n_slow, max(1, len(drops)) if n_slow else 0)):
+        if len(slots) <= 3:
+            break
+        d = drops[i] if i < len(drops) else None
         syncs = [k for k, s in enumerate(slots) if s[2] == "sync"]
-        if syncs:
+        if i == 0 and syncs:
             k0 = max(syncs) + 1
-        elif drop_at is not None:
-            k0 = next((k for k, s in enumerate(slots) if s[0] <= drop_at < s[1]), len(slots) // 2) + 1
+        elif d is not None:
+            k0 = next((k for k, s in enumerate(slots) if s[0] <= d < s[1]), len(slots) // 2) + 1
         else:
             k0 = len(slots) // 2
-        if k0 < len(slots) - 1:
-            k1 = k0
-            while k1 < len(slots) - 2 and slots[k1][1] - slots[k0][0] < 3.0:
-                k1 += 1
-            slots = slots[:k0] + [[slots[k0][0], slots[k1][1], "ralenti"]] + slots[k1 + 1:]
+        if k0 >= len(slots) - 1 or slots[k0][2] != "libre":
+            continue
+        k1 = k0
+        while k1 < len(slots) - 2 and slots[k1][1] - slots[k0][0] < 3.0 and slots[k1 + 1][2] == "libre":
+            k1 += 1
+        slots = slots[:k0] + [[slots[k0][0], slots[k1][1], "ralenti"]] + slots[k1 + 1:]
     return [tuple(s) for s in slots]
+
+
+LONG = 30.0  # au-delà : montage en plusieurs parties qui racontent la soirée
+
+
+def _n_parties(total: float) -> int:
+    return 1 if total <= LONG else int(min(6, max(2, round(total / 24))))
 
 
 def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float = 20.0, style: str = "A",
               variante: int = 0, son=None, son_debut: Optional[float] = None, log=print) -> dict:
-    """Prépare un Reel sans le rendre : musique, cases, plan choisi pour chaque case, plans de réserve."""
+    """Prépare un Reel sans le rendre : musique, cases, plan choisi pour chaque case, plans de réserve.
+
+    Format court (<= 30 s) : un passage, un drop. Format long : plusieurs parties dans l'ordre de la soirée,
+    chacune autour de son drop (son de l'event), ou un long passage du morceau choisi avec tous ses drops.
+    """
     sons = [son] if isinstance(son, str) else list(son or [])
     byname = {c.name: c for c in clips}
     ranked = sorted(extracts, key=lambda e: -e.score)
     label, bps, nom = STYLES.get(style, STYLES["A"])
+    if total > LONG:
+        bps *= 2  # format long : un rythme plus posé, qui laisse respirer les images
+    n_sec = _n_parties(total)
 
-    # Musique : une proposition différente à chaque variante.
+    # 1. Musique : une ou plusieurs parties.
+    sections = []
     if sons:
         path = sons[variante % len(sons)]
-        bl = _beds(clips, scores, ranked, total, 3, [path], son_debut, log)
-        bed = bl[(variante // len(sons)) % len(bl)]
+        if n_sec == 1:
+            bl = _beds(clips, scores, ranked, total, 3, [path], son_debut, log)
+            bed = bl[(variante // len(sons)) % len(bl)]
+            sections = [{"src": path, "start": bed["start"], "dur": total,
+                         "drops": [bed["drop_at"]] if bed["drop_at"] is not None else [], "sync": None}]
+        else:
+            song = len(beats.load_audio(path, 0, 24 * 3600)) / beats.SR
+            if song < total + 0.5:
+                log(f"  Le morceau ne dure que {song:.0f} s : le Reel fera {int(song)} s.")
+                total = float(int(song))
+            found = track_drops(path, total * 0.3, n=6) if son_debut is None else []
+            first = min((st + (at or 0) for st, at in found), default=None)
+            start = son_debut if son_debut is not None else max(0.0, (first or 0) - min(12.0, total * 0.2))
+            start = max(0.0, min(start, song - total))
+            drops = sorted(st + at - start for st, at in found if at is not None and 0 < st + at - start < total - 3)
+            sections = [{"src": path, "start": start, "dur": total, "drops": drops, "sync": None}]
+        log(f"  Son {Path(path).name} : " + (", ".join(f"drop à {sections[0]['start'] + d:.0f} s"
+                                                       for d in sections[0]["drops"]) or "pas de drop net"))
     else:
-        bl = _beds(clips, scores, ranked, total, 3, [], None, log)
+        for n in range(n_sec, 0, -1):
+            sec = total / n
+            bl = _beds(clips, scores, ranked, sec, n + 2, [], None, log)
+            if len(bl) >= n:
+                break
         if not bl:
             raise SystemExit("Aucun rush assez long avec du son pour servir de musique : choisis un son.")
-        bed = bl[variante % len(bl)]
-    x = beats.load_audio(bed["src"], bed["start"], total)
-    bpm, phase, conf = beats.beat_grid(x)
-    if conf < 0.2:
-        bpm, phase = 124.0, 0.0
-    if sons:
-        log(f"  Son {Path(bed['src']).name} : " + (f"drop à {bed['start'] + bed['drop_at']:.0f} s"
-                                                    if bed["drop_at"] is not None else "passage le plus intense"))
-    slows = [c for c in clips if c.slowmo]
-    slots = _slots(total, bpm, phase, bps, bed["drop_at"], bed["sync"] is not None, bool(slows))
-    sync = byname.get(bed["sync"]) if bed["sync"] else None
+        if n == 1:
+            bl = [bl[variante % len(bl)]]
+        else:
+            off = variante % len(bl)
+            bl = (bl[off:] + bl[:off])[:n]
+            bl.sort(key=lambda b: (byname[b["sync"]].creation_time, b["sync"]))  # ordre de la soirée
+        sec = total / len(bl)
+        for b in bl:
+            sections.append({"src": b["src"], "start": b["start"], "dur": sec,
+                             "drops": [b["drop_at"]] if b["drop_at"] is not None else [], "sync": b["sync"]})
+        if len(sections) > 1:
+            log(f"  {len(sections)} parties de {sec:.0f} s, dans l'ordre de la soirée")
 
-    # Plans candidats : les meilleurs moments, décalés selon la variante pour varier les propositions.
-    step = 60.0 / bpm * bps
-    n_free = sum(1 for s in slots if s[2] == "libre")
+    # 2. Tempo et cases de chaque partie.
+    slows = [c for c in clips if c.slowmo]
+    n_slow_tot = min(len(slows), max(1, len(sections))) if slows else 0
+    slow_secs = set(np.linspace(0, len(sections) - 1, n_slow_tot).round().astype(int).tolist()) if n_slow_tot else set()
+    if sons and n_slow_tot and len(sections) == 1:
+        n_slow_one = min(len(slows), max(1, len(sections[0]["drops"])), 1 if total <= LONG else 3)
+    else:
+        n_slow_one = 1
+    all_slots, t0 = [], 0.0
+    for i, sec in enumerate(sections):
+        x = beats.load_audio(sec["src"], sec["start"], sec["dur"])
+        bpm, phase, conf = beats.beat_grid(x)
+        if conf < 0.2:
+            bpm, phase = 124.0, 0.0
+        sec["bpm"], sec["phase"] = round(float(bpm), 2), round(float(phase), 3)
+        ns = n_slow_one if i in slow_secs else 0
+        for a, b, t in _slots(sec["dur"], bpm, phase, bps, sec["drops"], sec["sync"] is not None, ns):
+            all_slots.append({"a": t0 + a, "b": t0 + b, "type": t, "sec": i, "rel": a})
+        t0 += sec["dur"]
+    step = 60.0 / sections[0]["bpm"] * bps
+
+    # 3. Plans candidats : les meilleurs moments, décalés selon la variante pour varier les propositions.
+    syncs = {s["sync"] for s in sections if s["sync"]}
+    n_free = sum(1 for s in all_slots if s["type"] == "libre")
     cands = []
     for e in ranked:
         c = byname[e.clip]
         if c.slowmo:
             continue  # les ralentis ont leur case dédiée
-        if sync is not None and e.clip == sync.name and not (e.end < bed["start"] or e.start > bed["start"] + total):
+        if any(e.clip == s["sync"] and not (e.end < s["start"] or e.start > s["start"] + s["dur"]) for s in sections):
             continue  # ce passage sert déjà de son + image synchronisée
         cands.append(e)
     if not cands:
@@ -348,45 +415,67 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
     off = (variante * n_free) % len(cands)
     cands = cands[off:] + cands[:off]
     pool = []
-    for e in cands[: n_free + 12]:
-        st = _best_window(scores[e.clip], e.start, e.end, step)
-        pool.append((e.score, Shot(byname[e.clip], st, step)))
+    for e in cands:  # format long : un extrait assez long donne deux plans différents
+        k = 2 if (total > LONG and e.end - e.start >= 2.5 * step) else 1
+        for j in range(k):
+            a = e.start + j * (e.end - e.start) / k
+            st = _best_window(scores[e.clip], a, a + (e.end - e.start) / k, step)
+            pool.append((e.score, Shot(byname[e.clip], st, step)))
+        if len(pool) >= n_free + 12:
+            break
     used, reserve = pool[:n_free], pool[n_free:]
-    log(f"  Reel {nom} : recadrage des plans…")
+    log(f"  Reel {nom} : recadrage de {len(used)} plans…")
     for _, s in used:
         s.mode, s.cx = framing(s.clip, s.start, s.dur)
-    used.sort(key=lambda t: t[0])  # du plus calme au plus fort
-    drop_at = bed["drop_at"]
-    n_before = (sum(1 for a, _, t in slots if t == "libre" and a < drop_at) if drop_at is not None else n_free // 3)
-    order = used[:n_before] + list(reversed(used[n_before:]))  # montée, puis le plus fort après le drop
-    seq = iter(order)
 
-    out = []
-    slow_i = variante % len(slows) if slows else 0
-    for a, b, t in slots:
+    # 4. Ordre : par partie (chronologique si format long), montée avant le drop, le plus fort après.
+    if len(sections) > 1:
+        used.sort(key=lambda t: (t[1].clip.creation_time, t[1].clip.name, t[1].start))
+    groups, k = [], 0
+    for i in range(len(sections)):
+        n_i = sum(1 for s in all_slots if s["sec"] == i and s["type"] == "libre")
+        groups.append(used[k:k + n_i])
+        k += n_i
+    seqs = []
+    for i, g in enumerate(groups):
+        g = sorted(g, key=lambda t: t[0])  # du plus calme au plus fort
+        d0 = sections[i]["drops"][0] if sections[i]["drops"] else None
+        n_before = (sum(1 for s in all_slots if s["sec"] == i and s["type"] == "libre" and s["rel"] < d0)
+                    if d0 is not None else len(g) // 3)
+        seqs.append(iter(g[:n_before] + list(reversed(g[n_before:]))))
+
+    out, slow_k = [], variante
+    for s in all_slots:
+        i, a, b, t = s["sec"], s["a"], s["b"], s["type"]
+        sec = sections[i]
         if t == "sync":
-            s = Shot(sync, bed["start"] + a, b - a)
-            s.mode, s.cx = framing(sync, s.start, s.dur)
-            d = _shot_dict(s)
+            c = byname[sec["sync"]]
+            sh = Shot(c, sec["start"] + s["rel"], b - a)
+            sh.mode, sh.cx = framing(c, sh.start, sh.dur)
+            d = _shot_dict(sh)
         elif t == "ralenti":
-            sc = slows[slow_i]
+            sc = slows[slow_k % len(slows)]
+            slow_k += 1
             st = _best_window(scores[sc.name], 0.5, max(0.5, sc.duration - 0.5), 4.0) if sc.name in scores else 0.5
-            s = Shot(sc, st, max(4.0, b - a))
-            s.mode, s.cx = framing(sc, st, s.dur)
-            d = _shot_dict(s)
+            sh = Shot(sc, st, max(4.0, b - a))
+            sh.mode, sh.cx = framing(sc, st, sh.dur)
+            d = _shot_dict(sh)
         else:
             try:
-                sc_, s = next(seq)
+                sc_, sh = next(seqs[i])
             except StopIteration:
-                sc_, s = order[len(out) % len(order)]
-            d = _shot_dict(s, sc_)
-        d.update(a=round(a, 3), b=round(b, 3), type=t)
+                sc_, sh = used[len(out) % len(used)]
+            d = _shot_dict(sh, sc_)
+        d.update(a=round(a, 3), b=round(b, 3), type=t, partie=i)
         out.append(d)
+    first = sections[0]
     return {
-        "version": 1, "style": style, "nom": nom, "label": label, "bps": bps, "duree": total, "variante": variante,
-        "son": {"src": bed["src"], "start": bed["start"], "drop_at": drop_at, "externe": bool(sons)},
-        "bpm": round(bpm, 2), "phase": round(phase, 3), "plans": out,
-        "reserve": [_shot_dict(s, sc, framed=False) for sc, s in reserve], "exclus": [],
+        "version": 2, "style": style, "nom": nom, "label": label, "bps": bps, "duree": total, "variante": variante,
+        "son": {"src": first["src"], "start": first["start"],
+                "drop_at": first["drops"][0] if first["drops"] else None, "externe": bool(sons)},
+        "sections": [{k: v for k, v in sec.items()} for sec in sections],
+        "bpm": first["bpm"], "phase": first["phase"], "plans": out,
+        "reserve": [_shot_dict(sh, sc, framed=False) for sc, sh in reserve], "exclus": [],
     }
 
 
@@ -442,13 +531,11 @@ def render_plan(plan: dict, byname: Dict[str, Clip], out: Path, apercu: bool = F
     """Rend un plan : aperçu rapide (proxys, 360x640) ou version HD (fichiers HQ, 1080x1920)."""
     son = plan["son"]
     total = float(plan["duree"])
-    bed_src = son["src"]
+    sections = plan.get("sections") or [{"src": son["src"], "start": son["start"], "dur": total}]
     if apercu and not son["externe"]:
         # Son de l'event : on lit le proxy plutôt que le gros fichier HQ.
-        for c in byname.values():
-            if str(c.hq_path) == bed_src and c.is_proxy:
-                bed_src = str(c.analysis_path)
-                break
+        hq2lrf = {str(c.hq_path): str(c.analysis_path) for c in byname.values() if c.is_proxy and c.hq_path}
+        sections = [dict(s, src=hq2lrf.get(s["src"], s["src"])) for s in sections]
     tmp = Path(tempfile.mkdtemp(prefix="groovecut_"))
     parts = []
     n = len(plan["plans"])
@@ -463,13 +550,21 @@ def render_plan(plan: dict, byname: Dict[str, Clip], out: Path, apercu: bool = F
         lst = tmp / "liste.txt"
         lst.write_text("".join(f"file '{p}'\n" for p in parts))
         out.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst),
-             "-ss", f"{son['start']:.3f}", "-t", f"{total:.3f}", "-i", bed_src,
-             "-map", "0:v", "-map", "1:a:0", "-c:v", "copy",
-             "-af", f"afade=t=in:d=0.3,afade=t=out:st={max(0, total - 1.2):.2f}:d=1.2",
-             "-c:a", "aac", "-b:a", "128k" if apercu else "192k", "-ar", "48000", "-ac", "2",
-             "-shortest", "-write_tmcd", "0", "-movflags", "+faststart", str(out)], check=True)
+        # Son : les parties bout à bout (micro-fondus aux raccords), fondu au début et à la fin.
+        args = ["ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(lst)]
+        fc = []
+        for i, sec in enumerate(sections):
+            args += ["-ss", f"{sec['start']:.3f}", "-t", f"{sec['dur']:.3f}", "-i", sec["src"]]
+            fi = "afade=t=in:d=0.3" if i == 0 else "afade=t=in:d=0.04"
+            fo = (f"afade=t=out:st={max(0, sec['dur'] - 1.2):.2f}:d=1.2" if i == len(sections) - 1
+                  else f"afade=t=out:st={max(0, sec['dur'] - 0.04):.3f}:d=0.04")
+            fc.append(f"[{i + 1}:a:0]aresample=48000,aformat=channel_layouts=stereo,"
+                      f"atrim=0:{sec['dur']:.3f},apad=whole_dur={sec['dur']:.3f},{fi},{fo}[a{i}]")
+        fc.append("".join(f"[a{i}]" for i in range(len(sections))) + f"concat=n={len(sections)}:v=0:a=1[aout]")
+        args += ["-filter_complex", ";".join(fc), "-map", "0:v", "-map", "[aout]", "-c:v", "copy",
+                 "-c:a", "aac", "-b:a", "128k" if apercu else "192k", "-ar", "48000", "-ac", "2",
+                 "-t", f"{total:.3f}", "-write_tmcd", "0", "-movflags", "+faststart", str(out)]
+        subprocess.run(args, check=True)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return {"fichier": str(out), "bpm": plan["bpm"], "plans": n, "duree": round(total, 1)}

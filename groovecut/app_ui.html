@@ -66,7 +66,7 @@ textarea{min-height:110px}
 
 <h2>2. Réglages</h2>
 <div class="row">
-<label>Durée <select id="duree"><option>15</option><option selected>20</option><option>25</option><option>30</option></select> s</label>
+<label>Durée <select id="duree"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="25">25 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">1 min</option><option value="90">1 min 30</option><option value="120">2 min</option></select> <span class="msg">Au-delà de 30 s : montage en parties qui racontent la soirée, rythme plus posé.</span></label>
 </div>
 <div class="styles" style="margin-top:12px" id="styles"></div>
 <h2>Son</h2>
@@ -174,10 +174,14 @@ function fmt(t){return t.toFixed(1)+' s'}
 function dessinerPlan(){
   if(!PLAN){$('plan').style.display='none';return}
   $('plan').style.display='block';
-  $('ptitre').textContent=PLAN.nom+' · '+PLAN.duree+' s';
-  $('pinfo').textContent=`proposition ${PLAN.variante+1} · ${PLAN.plans.length} plans · ${Math.round(PLAN.bpm)} BPM · `+(PLAN.son?'son : '+PLAN.son:"musique de l'event")+` · ${PLAN.reserve} plans de rechange`;
+  $('ptitre').textContent=PLAN.nom+' · '+(PLAN.duree>=60?(PLAN.duree/60).toString().replace('.',',')+' min':PLAN.duree+' s');
+  $('bhd').title=PLAN.duree>30?'Format long : le rendu HD peut prendre plusieurs minutes sur ton Mac':'';
+  $('pinfo').textContent=`proposition ${PLAN.variante+1} · ${PLAN.plans.length} plans${PLAN.parties>1?' en '+PLAN.parties+' parties':''} · ${Math.round(PLAN.bpm)} BPM · `+(PLAN.son?'son : '+PLAN.son:"musique de l'event")+` · ${PLAN.reserve} plans de rechange`;
   const sb=$('sb'); sb.innerHTML='';
-  PLAN.plans.forEach((p,k)=>{const d=document.createElement('div');d.className='case '+p.type;
+  PLAN.plans.forEach((p,k)=>{
+    if(PLAN.parties>1&&(k===0||PLAN.plans[k-1].partie!==p.partie)){const m=document.createElement('div');m.className='case';m.style.width='54px';
+      m.innerHTML=`<div style="height:171px;display:flex;align-items:center;justify-content:center;color:var(--acc);font-weight:700;writing-mode:vertical-rl">Partie ${p.partie+1}</div>`;sb.appendChild(m)}
+    const d=document.createElement('div');d.className='case '+p.type;
     const lab=p.type==='sync'?'drop':(p.type==='ralenti'?'ralenti':'');
     d.innerHTML=`<img src="/api/image?p=${enc(p.vignette)}"><div class=t>${k+1}. ${fmt(p.b-p.a)}</div><div>${lab||p.mode}</div>
      <div class=bt><button title="Changer" onclick="retoucher(${k},'changer')">↻</button><button title="Retirer" onclick="retoucher(${k},'retirer')">✕</button><button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button></div>`;

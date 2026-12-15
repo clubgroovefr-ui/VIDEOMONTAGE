@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.9.0"
+VERSION = "0.10.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -360,10 +360,10 @@ def plan_public(event: str):
     ap = f.parent / "apercu.mp4"
     return {"nom": p["nom"], "style": p["style"], "duree": p["duree"], "variante": p["variante"],
             "bpm": p["bpm"], "son": Path(p["son"]["src"]).stem if p["son"]["externe"] else "",
-            "reserve": len(p["reserve"]),
+            "reserve": len(p["reserve"]), "parties": len(p.get("sections") or [1]),
             "apercu": str(ap) if ap.exists() and ap.stat().st_mtime >= f.stat().st_mtime else "",
             "plans": [{"type": x["type"], "a": x["a"], "b": x["b"], "mode": x.get("mode"),
-                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:]} for x in p["plans"]]}
+                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "partie": x.get("partie", 0)} for x in p["plans"]]}
 
 
 PLAN_LOCK = threading.Lock()
@@ -529,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 style = q.get("style", "A") if q.get("style", "A") in ("A", "B", "C") else "A"
                 threading.Thread(target=run_preparer, daemon=True, args=(
-                    ev, float(q.get("duree", 20)), style, q.get("son", ""), int(q.get("variante", 0)))).start()
+                    ev, min(120.0, max(10.0, float(q.get("duree", 20)))), style, q.get("son", ""), int(q.get("variante", 0)))).start()
             self._json({"ok": True})
         elif u.path == "/api/plan":
             self._json({"plan": plan_public(q.get("event", ""))})
