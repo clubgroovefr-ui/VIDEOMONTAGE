@@ -52,7 +52,7 @@ bash reels_mac.sh "/Volumes/DD ESCU/NANNA" --duree 25         # 15 à 30 s
 bash reels_mac.sh "/Volumes/DD ESCU/NANNA" --son ~/son.mp3 --son-debut 42
 ```
 
-Chaque Reel : 1080×1920, recadré sur l'action, coupes calées sur les temps de la musique de l'event
+Chaque Reel : 1080×1920, recadré sur les visages (OpenCV) ou sur le mouvement des personnes (les LEDs et flashs sont ignorés) ; quand l'action est trop étalée, cadre carré sur fond flouté ; coupes calées sur les temps de la musique de l'event
 (passage autour du meilleur drop, image synchronisée au moment du drop), fondu de fin.
 3 styles : `A_best-of` (coupe tous les 4 temps), `B_energie` (tous les 2 temps), `C_ambiance` (tous les 8 temps).
 Sortie : `<event>/groovecut/reels/`. CapCut ne sert plus qu'à une retouche (texte, logo) si besoin.

@@ -33,6 +33,7 @@ class Shot:
     start: float
     dur: float
     cx: float = 0.5  # centre horizontal du recadrage (0..1)
+    mode: str = "serre"  # 'serre' (9:16) ou 'large' (carré sur fond flouté)
 
 
 def _best_window(z: Dict[str, np.ndarray], a: float, b: float, d: float) -> float:
@@ -45,42 +46,108 @@ def _best_window(z: Dict[str, np.ndarray], a: float, b: float, d: float) -> floa
     return (ia + int(np.argmax(c))) * HOP
 
 
-def action_center(clip: Clip, start: float, dur: float) -> float:
-    """Position horizontale (0..1) où se concentre le mouvement pendant le plan."""
-    w, h = 96, 54
+def _frames(clip: Clip, start: float, dur: float, w: int, h: int, fps: float) -> np.ndarray:
     out = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-i", str(clip.analysis_path),
-         "-t", f"{max(dur, 0.5):.2f}", "-an", "-vf", f"fps=8,scale={w}:{h},format=gray",
+        ["ffmpeg", "-v", "error", "-ss", f"{start:.2f}", "-i", str(clip.analysis_path), "-map", "0:v:0",
+         "-t", f"{max(dur, 0.5):.2f}", "-an", "-vf", f"fps={fps},scale={w}:{h},format=gray",
          "-f", "rawvideo", "-"], capture_output=True, check=False)
     fr = np.frombuffer(out.stdout, np.uint8)
     k = len(fr) // (w * h)
-    if k < 2:
-        return 0.5
-    fr = fr[: k * w * h].reshape(k, h, w).astype(np.float32)
-    motion = np.abs(np.diff(fr, axis=0)).mean(axis=(0, 1))
-    light = fr.mean(axis=(0, 1))
-    prof = motion / (motion.mean() + 1e-6) + 0.3 * light / (light.mean() + 1e-6)
-    prof = np.convolve(prof, np.ones(15) / 15, mode="same")
-    # Le cadre 9:16 couvre ~32 % de la largeur d'une image 16:9 : on cherche la fenêtre la plus active.
-    win = max(1, int(w * 0.32))
+    return fr[: k * w * h].reshape(k, h, w)
+
+
+def _faces(frames: np.ndarray) -> list:
+    """Visages détectés (x_centre_relatif, largeur_relative) avec OpenCV, si installé."""
+    try:
+        import cv2
+    except ImportError:
+        return []
+    if not hasattr(cv2, "CascadeClassifier"):
+        return []
+    casc = [cv2.CascadeClassifier(cv2.data.haarcascades + n)
+            for n in ("haarcascade_frontalface_default.xml", "haarcascade_profileface.xml")]
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    found = []
+    idx = np.linspace(0, len(frames) - 1, min(4, len(frames))).astype(int)
+    for i in idx:
+        g = clahe.apply(frames[i])
+        W = g.shape[1]
+        for c in casc:
+            for flip in (False, True):
+                img = g[:, ::-1] if flip else g
+                for (x, y, fw, fh) in c.detectMultiScale(img, 1.15, 5, minSize=(22, 22)):
+                    cx = (x + fw / 2) / W
+                    found.append((1 - cx if flip else cx, fw / W))
+                if c is casc[0]:
+                    break  # le visage de face n'a pas besoin du miroir
+    return found
+
+
+def framing(clip: Clip, start: float, dur: float) -> tuple:
+    """Choisit le cadrage d'un plan : ('serre', cx) recadrage 9:16, ou ('large', cx) cadre carré sur fond flouté.
+
+    1. Visages : on centre sur eux ; s'ils sont trop étalés pour tenir dans le 9:16 -> large.
+    2. Sinon mouvement des personnes : on ignore les lumières (pixels saturés, flashs globaux).
+       Mouvement concentré -> serré ; mouvement étalé ou trop faible -> large.
+    """
+    vw, vh = clip.width or 16, clip.height or 9
+    crop_frac = (vh * 9 / 16) / vw if vw > vh else 1.0
+    big = _frames(clip, start, dur, 320, 180, 4)
+    if len(big) == 0:
+        return "large", 0.5
+    faces = _faces(big)
+    if faces:
+        xs = np.array([f[0] for f in faces])
+        ws = np.array([f[1] for f in faces])
+        lo, hi = np.percentile(xs, 10), np.percentile(xs, 90)
+        if hi - lo <= crop_frac * 0.8:
+            cx = float(np.average(xs, weights=ws))
+            return "serre", cx
+        return "large", float((lo + hi) / 2)
+
+    fr = big[:, ::4, ::4].astype(np.float32)  # 80x45
+    if len(fr) < 2:
+        return "large", 0.5
+    # Neutralise les flashs : chaque image normalisée par sa luminosité moyenne.
+    fr = fr / (fr.mean(axis=(1, 2), keepdims=True) + 1.0) * 100
+    bright = (big[:, ::4, ::4] > 215)  # LEDs / spots : on ne les compte pas
+    d = np.abs(np.diff(fr, axis=0))
+    d[bright[1:] | bright[:-1]] = 0
+    prof = d.mean(axis=(0, 1))
+    prof = np.convolve(prof, np.ones(7) / 7, mode="same")
+    if prof.sum() < 1e-3:
+        return "large", 0.5
+    w = len(prof)
+    win = max(1, int(w * crop_frac))
     sc = np.convolve(prof, np.ones(win), mode="valid")
-    cx = (int(np.argmax(sc)) + win / 2) / w
-    # On ramène doucement vers le centre (évite les cadres collés au bord).
-    return float(0.9 * cx + 0.1 * 0.5)
+    k = int(np.argmax(sc))
+    share = float(sc[k] / (prof.sum() + 1e-6))  # part du mouvement qui tient dans le cadre serré
+    cx = (k + win / 2) / w
+    if share < 0.55:
+        # Action étalée : cadre large centré sur le barycentre du mouvement.
+        cx = float((np.arange(w) * prof).sum() / prof.sum() / w)
+        return "large", cx
+    return "serre", float(cx)
 
 
-def _crop_filter(clip: Clip, cx: float) -> str:
+def _crop_filter(clip: Clip, mode: str, cx: float) -> str:
     vw = clip.hq_width or clip.width
     vh = clip.hq_height or clip.height
     if vw and vh and vh >= vw:  # déjà vertical
         return f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+    if mode == "large":
+        # Cadre carré (garde 56 % de la largeur) posé sur la même image floutée en fond.
+        x = f"max(0\\,min(iw-ih\\,{cx:.4f}*iw-ih/2))"
+        return (f"split[a][b];[a]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+                f"boxblur=12:2,eq=brightness=-0.08,scale={W}:{H}[bg];"
+                f"[b]crop=ih:ih:{x}:0,scale={W}:{W}[fg];[bg][fg]overlay=0:({H}-{W})/2")
     return (f"crop=ih*9/16:ih:max(0\\,min(iw-ih*9/16\\,{cx:.4f}*iw-ih*9/32)):0,"
             f"scale={W}:{H}")
 
 
 def _render_shot(shot: Shot, frames: int, dst: Path, fade_out: bool = False) -> None:
     src = str(shot.clip.hq_path or shot.clip.analysis_path)
-    vf = _crop_filter(shot.clip, shot.cx) + f",fps={FPS},setsar=1"
+    vf = _crop_filter(shot.clip, shot.mode, shot.cx) + f",fps={FPS},setsar=1"
     if fade_out:
         vf += f",fade=t=out:st={max(0, frames / FPS - 0.5):.2f}:d=0.5"
     base = ["-ss", f"{shot.start:.3f}", "-i", src, "-map", "0:v:0", "-an", "-vf", vf, "-frames:v", str(frames),
@@ -133,7 +200,7 @@ def build_reel(name: str, bed_src: str, bed_start: float, total: float,
             frames = max(1, f1 - f0)
             if k in sync_slots:
                 shot = Shot(sync_clip, bed_start + a, b - a)
-                shot.cx = action_center(sync_clip, shot.start, shot.dur)
+                shot.mode, shot.cx = framing(sync_clip, shot.start, shot.dur)
             else:
                 try:
                     shot = next(seq)
@@ -212,7 +279,7 @@ def make_reels(clips: List[Clip], scores: Dict[str, Dict[str, np.ndarray]], extr
         log(f"  Reel {label} : recadrage des plans…")
         shots = []
         for e, s in pool:
-            s.cx = action_center(s.clip, s.start, s.dur)
+            s.mode, s.cx = framing(s.clip, s.start, s.dur)
             shots.append((e.score, s))
         shots = [s for _, s in sorted(shots, key=lambda t: t[0])]  # du plus calme au plus fort
         out = out_dir / f"reel_{label}.mp4"
