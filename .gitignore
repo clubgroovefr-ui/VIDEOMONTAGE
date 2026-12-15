@@ -1,0 +1,26 @@
+# Jamais de médias dans le repo
+*.mov
+*.MOV
+*.mp4
+*.MP4
+*.mxf
+*.MXF
+*.braw
+*.r3d
+*.wav
+*.mp3
+*.aac
+*.prproj
+*.prproj.lock
+# Données générées
+data/
+cache/
+*.sqlite
+*.db
+# Secrets
+.env
+# Python
+__pycache__/
+.venv/
+*.pyc
+.DS_Store
