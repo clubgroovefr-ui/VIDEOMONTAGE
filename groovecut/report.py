@@ -37,7 +37,11 @@ def _tc(s: float) -> str:
 def build(extracts: List[Extract], out_dir: Path, title: str, previews: bool = True) -> Path:
     media = out_dir / "apercus"
     media.mkdir(parents=True, exist_ok=True)
-    names = [f"{i:02d}_{e.clip}_{int(e.start)}" for i, e in enumerate(extracts, 1)]
+    names = [f"{i:02d}_{e.clip}_{e.start:.2f}-{e.end:.2f}" for i, e in enumerate(extracts, 1)]
+    keep = set(names)
+    for old in media.iterdir():
+        if old.suffix in (".jpg", ".mp4") and old.stem not in keep:
+            old.unlink()
     jobs = []
     with ThreadPoolExecutor(max_workers=2) as pool:
         for e, n in zip(extracts, names):

@@ -53,7 +53,7 @@ def cmd_extraits(a):
     print(f"Analyse terminée en {time.time() - t0:.0f} s.")
 
     scores = score_event(clips, feats, weights)
-    extracts = pick_extracts(clips, scores, n=a.n, length=a.duree, gap=a.ecart,
+    extracts = pick_extracts(clips, scores, n=a.n, min_len=a.duree_min, max_len=a.duree_max, gap=a.ecart,
                              per_clip=a.max_par_rush, weights=weights,
                              min_score=a.score_min)
     byname = {c.name: c for c in clips}
@@ -92,7 +92,8 @@ def main(argv=None):
     e = sub.add_parser("extraits", help="analyse un dossier d'event et propose les meilleurs extraits")
     e.add_argument("event", help="dossier de l'event (proxys .LRF et/ou vidéos HQ, sous-dossiers acceptés)")
     e.add_argument("-n", type=int, default=30, help="nombre d'extraits (défaut 30)")
-    e.add_argument("--duree", type=float, default=5.0, help="durée d'un extrait en secondes (défaut 5)")
+    e.add_argument("--duree-min", type=float, default=4.0, help="durée minimum d'un extrait en s (défaut 4)")
+    e.add_argument("--duree-max", type=float, default=12.0, help="durée maximum d'un extrait en s (défaut 12)")
     e.add_argument("--ecart", type=float, default=10.0, help="écart minimum entre deux extraits d'un même rush (s)")
     e.add_argument("--max-par-rush", type=int, default=6, help="extraits max par rush (défaut 6)")
     e.add_argument("--score-min", type=float, default=0.0,

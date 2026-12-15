@@ -27,18 +27,19 @@ done
 if [ -z "$PY" ]; then echo "Aucun Python 3.8+ trouvé. Installe-le depuis python.org puis relance."; exit 1; fi
 echo "Python : $("$PY" --version)"
 
-# 3. Environnement isolé + installation
-if [ ! -x .venv/bin/groovecut ]; then
+# 3. Environnement isole (numpy seulement ; le code est lu directement depuis ce dossier,
+#    donc remplacer les fichiers suffit pour mettre a jour)
+if [ ! -x .venv/bin/python ]; then
   "$PY" -m venv .venv
   .venv/bin/python -m pip install -q --upgrade pip
-  .venv/bin/python -m pip install -q .
 fi
+.venv/bin/python -c "import numpy" 2>/dev/null || .venv/bin/python -m pip install -q "numpy>=1.20"
 
 # 4. Analyse de chaque event
 for ev in "$@"; do
   echo; echo "=== $ev ==="
   debut=$(date +%s)
-  .venv/bin/groovecut extraits "$ev"
+  PYTHONPATH="$ICI" .venv/bin/python -m groovecut extraits "$ev"
   echo "Temps total : $(( $(date +%s) - debut )) s"
 done
 [ -n "$1" ] && open "$1/groovecut/extraits.html"

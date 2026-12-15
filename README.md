@@ -32,7 +32,7 @@ pip install -e .
 ```bash
 source .venv/bin/activate
 groovecut extraits "/Volumes/SSD/2026-08-20_nanna"            # 30 extraits de 5 s
-groovecut extraits "/Volumes/SSD/2026-08-20_nanna" -n 50 --duree 3
+groovecut extraits "/Volumes/SSD/2026-08-20_nanna" -n 50 --duree-min 3 --duree-max 8
 groovecut extraits "/Volumes/SSD/2026-08-20_nanna" --poids drop=2 lumiere=0.3   # plus de drops, moins de lumières
 ```
 
