@@ -154,7 +154,8 @@ async function poll(){
   if(['travail','fini','erreur'].includes(s.etape)&&s.event){
     $('job').style.display='block'; $('jtitre').querySelector('b').textContent=s.event.split('/').pop()+(s.tache==='hd'?' · rendu HD':' · préparation');
     $('bar').style.width=(s.progress*100)+'%';
-    $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':(s.etape==='fini'?'Terminé !':s.message);
+    const ig=(s.etape==='fini'&&s.resultat&&s.resultat.ignores&&s.resultat.ignores.length)?'<div class=leg style="margin-top:8px">'+s.resultat.ignores.length+' fichier(s) ignoré(s), le reste est traité :<br>'+s.resultat.ignores.map(x=>'· '+x).join('<br>')+'</div>':'';
+    $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':(s.etape==='fini'?'Terminé !'+ig:s.message);
   }
   const cle=s.etape+s.tache+s.event;
   if(s.etape==='fini'&&cle!==avant&&s.event===sel){

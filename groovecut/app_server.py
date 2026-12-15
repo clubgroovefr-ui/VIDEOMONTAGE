@@ -124,10 +124,19 @@ def check_update() -> None:
         STATE["maj"] = "pas de mise à jour automatique"
 
 
+def _is_root(folder: Path) -> bool:
+    return folder.parent == Path("/Volumes") or os.path.ismount(str(folder))
+
+
+def _files(folder: Path):
+    """Fichiers d'un event ; à la racine d'un disque, seulement ceux de la racine."""
+    return folder.iterdir() if _is_root(folder) else folder.rglob("*")
+
+
 def count_rushs(folder: Path) -> int:
     n = 0
     try:
-        for p in folder.rglob("*"):
+        for p in _files(folder):
             if p.suffix.lower() in VIDEO_EXT and "groovecut" not in p.parts and not p.name.startswith("._"):
                 n += 1
                 if n > 999:
@@ -152,7 +161,7 @@ def find_events() -> list:
         if files or sub:
             seen.add(str(p))
             out = p / "groovecut"
-            events.append({"nom": p.name, "chemin": str(p), "disque": p.parts[2] if len(p.parts) > 2 else "",
+            events.append({"nom": p.name + (" (rushs à la racine du disque)" if _is_root(p) else ""), "chemin": str(p), "disque": p.parts[2] if len(p.parts) > 2 else "",
                            "rushs": count_rushs(p),
                            "reels": len(list((out / "reels").glob("*.mp4"))) if (out / "reels").exists() else 0,
                            "extraits": (out / "extraits.html").exists()})
@@ -169,6 +178,10 @@ def find_events() -> list:
         except OSError:
             continue
         for disk in disks:
+            try:
+                add(disk)  # rushs posés directement à la racine du disque
+            except (PermissionError, OSError):
+                pass
             try:
                 for d in sorted(disk.iterdir()):
                     if d.is_dir() and not d.name.startswith((".", "$")) and d.name != "groovecut":
@@ -215,7 +228,7 @@ def _analyse_a_jour(event: Path) -> bool:
         return False
     t = ex.stat().st_mtime
     try:
-        for f in event.rglob("*"):
+        for f in _files(event):
             if f.suffix.lower() in VIDEO_EXT and "groovecut" not in f.parts and f.stat().st_mtime > t:
                 return False
     except OSError:
@@ -239,10 +252,20 @@ def run_preparer(event: str, duree: float, style: str, son: str, variante: int) 
         if not env_ok():
             setup(0.0, 0.15)
         base = 0.15 if STATE["progress"] >= 0.15 else 0.0
+        ignores = []
+
+        def noter(line):
+            line = line.strip()
+            if line.startswith("Ignoré :") and line[9:] not in ignores:
+                ignores.append(line[9:])
+                return True
+            return False
         if not _analyse_a_jour(Path(event)):
             log("Analyse des rushs…")
 
             def prog(line):
+                if noter(line):
+                    return
                 m = re.search(r"\[(\d+)/(\d+)\]", line)
                 if m:
                     k, n = int(m.group(1)), int(m.group(2))
@@ -252,9 +275,9 @@ def run_preparer(event: str, duree: float, style: str, son: str, variante: int) 
         STATE["progress"] = max(STATE["progress"], 0.8)
         log("Préparation du storyboard…")
         _gc("plan", event, "--duree", duree, "--style", style, "--variante", variante, *_son_args(son),
-            on_line=lambda line: log(line.strip()))
+            on_line=lambda line: noter(line) or log(line.strip()))
         with LOCK:
-            STATE.update(etape="fini", progress=1.0, resultat={"plan": str(plan_path(event))})
+            STATE.update(etape="fini", progress=1.0, resultat={"plan": str(plan_path(event)), "ignores": ignores})
         log("Storyboard prêt.")
     except Exception as e:  # noqa: BLE001
         with LOCK:

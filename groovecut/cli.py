@@ -24,6 +24,31 @@ def _check_ffmpeg():
         sys.exit("ffmpeg est introuvable. Sur Mac : brew install ffmpeg")
 
 
+def _scan(event: Path):
+    """Inventaire des rushs ; les fichiers illisibles sont signalés au lieu de tout arrêter."""
+    skipped = []
+    clips = scan(event, skipped)
+    for name, why in skipped:
+        print(f"Ignoré : {name} ({why})", flush=True)
+    return clips
+
+
+def _analyze_all(clips, cache, verbose=False):
+    feats, ok = {}, []
+    t0 = time.time()
+    for i, c in enumerate(clips, 1):
+        if verbose:
+            print(f"  [{i}/{len(clips)}] analyse {c.analysis_path.name} ({c.duration / 60:.1f} min)…", flush=True)
+        try:
+            feats[c.name] = an.analyze(c, cache)
+            ok.append(c)
+        except Exception as e:  # noqa: BLE001  fichier abîmé au milieu : on continue sans lui
+            print(f"Ignoré : {c.analysis_path.name} (lecture impossible pendant l'analyse : {str(e)[:80]})", flush=True)
+    if verbose:
+        print(f"Analyse terminée en {time.time() - t0:.0f} s.")
+    return ok, feats
+
+
 def _order(extracts, clips):
     return sorted(extracts, key=lambda e: (clips[e.clip].creation_time, e.clip, e.start))
 
@@ -39,19 +64,16 @@ def cmd_extraits(a):
             sys.exit(f"Poids inconnu : {k} (possibles : {', '.join(weights)})")
         weights[k] = float(v)
 
-    clips = scan(event)
+    clips = _scan(event)
     if not clips:
-        sys.exit(f"Aucun rush trouvé dans {event}")
+        sys.exit(f"Aucun rush lisible trouvé dans {event}")
     total = sum(c.duration for c in clips)
     nprox = sum(c.is_proxy for c in clips)
     print(f"{len(clips)} rushs, {total / 60:.0f} min au total, {nprox} analysés sur proxy.")
 
-    feats = {}
-    t0 = time.time()
-    for i, c in enumerate(clips, 1):
-        print(f"  [{i}/{len(clips)}] analyse {c.analysis_path.name} ({c.duration / 60:.1f} min)…", flush=True)
-        feats[c.name] = an.analyze(c, out / "cache")
-    print(f"Analyse terminée en {time.time() - t0:.0f} s.")
+    clips, feats = _analyze_all(clips, out / "cache", verbose=True)
+    if not clips:
+        sys.exit("Aucun rush n'a pu être analysé.")
 
     scores = score_event(clips, feats, weights)
     extracts = pick_extracts(clips, scores, n=a.n, min_len=a.duree_min, max_len=a.duree_max, gap=a.ecart,
@@ -75,7 +97,7 @@ def cmd_extraits(a):
 
 def cmd_premiere(a):
     event = Path(a.event).expanduser().resolve()
-    clips = {c.name: c for c in scan(event)}
+    clips = {c.name: c for c in _scan(event)}
     sel = json.loads(Path(a.selection).read_text(encoding="utf-8"))
     extracts = [Extract(clip=d["clip"], start=d["start"], end=d["end"], score=d["score"],
                         raisons=d["raisons"], source=d["source"], hq=d["hq"]) for d in sel]
@@ -89,7 +111,7 @@ def cmd_premiere(a):
 def cmd_capcut(a):
     _check_ffmpeg()
     event = Path(a.event).expanduser().resolve()
-    clips = {c.name: c for c in scan(event)}
+    clips = {c.name: c for c in _scan(event)}
     src = Path(a.selection) if a.selection else event / "groovecut" / "extraits.json"
     if not src.exists():
         sys.exit(f"Introuvable : {src}. Lance d'abord : groovecut extraits \"{event}\"")
@@ -108,11 +130,11 @@ def cmd_reels(a):
     _check_ffmpeg()
     event = Path(a.event).expanduser().resolve()
     out = event / "groovecut"
-    clips = scan(event)
+    clips = _scan(event)
     if not clips:
-        sys.exit(f"Aucun rush trouvé dans {event}")
+        sys.exit(f"Aucun rush lisible trouvé dans {event}")
     print(f"{len(clips)} rushs. Analyse (instantanée si déjà faite)…")
-    feats = {c.name: an.analyze(c, out / "cache") for c in clips}
+    clips, feats = _analyze_all(clips, out / "cache")
     scores = score_event(clips, feats)
     extracts = pick_extracts(clips, scores, n=60, min_len=3.0, max_len=10.0, gap=6.0, per_clip=12)
     if not extracts:
@@ -125,10 +147,10 @@ def cmd_reels(a):
 
 def _load_event(event: Path):
     out = event / "groovecut"
-    clips = scan(event)
+    clips = _scan(event)
     if not clips:
-        sys.exit(f"Aucun rush trouvé dans {event}")
-    feats = {c.name: an.analyze(c, out / "cache") for c in clips}
+        sys.exit(f"Aucun rush lisible trouvé dans {event}")
+    clips, feats = _analyze_all(clips, out / "cache")
     scores = score_event(clips, feats)
     extracts = pick_extracts(clips, scores, n=60, min_len=3.0, max_len=10.0, gap=6.0, per_clip=12)
     if not extracts:

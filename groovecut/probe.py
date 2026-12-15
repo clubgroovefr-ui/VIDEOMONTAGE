@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -74,30 +75,71 @@ def _fill_from_probe(clip: Clip, info: dict) -> None:
             clip.audio_channels = int(s.get("channels", 0))
 
 
-def scan(folder: Path) -> List[Clip]:
+def is_disk_root(folder: Path) -> bool:
+    """Racine d'un disque (ex. /Volumes/DD ESCU) : on ne descend pas dans les sous-dossiers (autres events)."""
+    folder = Path(folder)
+    return folder.parent == Path("/Volumes") or os.path.ismount(str(folder))
+
+
+def _skip_dir(rel_parts) -> bool:
+    return any(x.startswith(".") or x.startswith("$") or x == "groovecut" for x in rel_parts)
+
+
+def scan(folder: Path, skipped: Optional[list] = None) -> List[Clip]:
     """Liste les rushs d'un dossier (récursif) et apparie chaque proxy à sa HQ.
 
     Règle d'appariement : même nom de base, dans n'importe quel sous-dossier
-    (ex. DJI_..._D.LRF <-> DJI_..._D.MP4).
+    (ex. DJI_..._D.LRF <-> DJI_..._D.MP4). À la racine d'un disque, seulement les fichiers
+    de la racine. Les fichiers illisibles sont ignorés et ajoutés à `skipped` (nom, raison).
     """
     folder = Path(folder)
+    skipped = skipped if skipped is not None else []
     proxies, hqs = {}, {}
-    for p in sorted(folder.rglob("*")):
-        if not p.is_file() or p.name.startswith("._"):
+    files = folder.iterdir() if is_disk_root(folder) else folder.rglob("*")
+    for p in sorted(files):
+        try:
+            if not p.is_file() or p.name.startswith("."):
+                continue
+            if _skip_dir(p.relative_to(folder).parts[:-1]):
+                continue
+            if p.stat().st_size == 0 and p.suffix.lower() in PROXY_EXTS | VIDEO_EXTS:
+                skipped.append((p.name, "fichier vide"))
+                continue
+        except OSError:
             continue
         ext = p.suffix.lower()
         if ext in PROXY_EXTS:
             proxies[p.stem] = p
-        elif ext in VIDEO_EXTS and "groovecut" not in p.parts:
+        elif ext in VIDEO_EXTS:
             hqs[p.stem] = p
 
     clips: List[Clip] = []
     for stem in sorted(set(proxies) | set(hqs)):
         proxy, hq = proxies.get(stem), hqs.get(stem)
         clip = Clip(name=stem, analysis_path=proxy or hq, hq_path=hq)
-        _fill_from_probe(clip, ffprobe(clip.analysis_path))
+        try:
+            _fill_from_probe(clip, ffprobe(clip.analysis_path))
+        except (subprocess.CalledProcessError, ValueError, OSError):
+            if proxy is not None and hq is not None:  # proxy abîmé : on analyse la HQ à la place
+                clip.analysis_path = hq
+                try:
+                    _fill_from_probe(clip, ffprobe(hq))
+                except (subprocess.CalledProcessError, ValueError, OSError):
+                    skipped.append((clip.analysis_path.name, "illisible : fichier abîmé ou copie incomplète"))
+                    continue
+            else:
+                skipped.append((clip.analysis_path.name, "illisible : fichier abîmé ou copie incomplète"))
+                continue
+        if clip.duration < 1 or not clip.width:
+            skipped.append((clip.analysis_path.name, "pas de vidéo exploitable"))
+            continue
         if hq is not None:
-            hq_info = ffprobe(hq)
+            try:
+                hq_info = ffprobe(hq)
+            except (subprocess.CalledProcessError, ValueError, OSError):
+                hq_info = {}
+                clip.hq_path = None if clip.analysis_path != hq else hq
+                skipped.append((hq.name, "HQ illisible, le proxy est utilisé à la place"))
             for s in hq_info.get("streams", []):
                 if s.get("codec_type") == "video":
                     clip.hq_width, clip.hq_height = int(s.get("width", 0)), int(s.get("height", 0))
