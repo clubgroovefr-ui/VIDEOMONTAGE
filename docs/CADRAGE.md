@@ -5,8 +5,15 @@ Document complet (recherche, comparatif d'outils, risques, roadmap) : https://cl
 ## Décisions proposées (à valider)
 
 - **Pas de logiciel de montage maison** : le goulot est le dérush. On construit un pipeline d'ingest / indexation / pré-montage, et Premiere Pro reste l'outil de finition.
-- **IA vidéo dans le cloud sur proxys** (Gemini API, ≈ 0,02–0,09 $ par heure de rush) plutôt qu'en local : le Mac actuel est un Intel.
-- **Matériel** : Premiere v27 et DaVinci Resolve 21 exigent Apple Silicon. Rester en Premiere v26 ; prévoir un Mac Apple Silicon 32 Go.
+- **IA vidéo dans le cloud sur proxys** (Gemini API, ≈ 0,02–0,09 $ par heure de rush) plutôt qu'en local.
+- **Matériel** : le MacBook Pro 2016 (i5 2 cœurs, 8 Go, Monterey) est bloqué en Premiere 25 (Premiere 26 exige macOS 14). Machine de montage à trouver maintenant : PC NVIDIA existant, PC cloud (Shadow) ou Mac Apple Silicon.
+
+## Caméras
+
+- Surtout 2× DJI Osmo Pocket 3 ; 20 à 100 Go par event.
+- HQ : MP4 H.264 ou H.265 (HEVC), jusqu'à 4K.
+- Proxy auto `.LRF` (vérifié) : H.264 1280×720, 29,97 i/s, ~9,75 Mb/s, AAC mono, ≈ 4,4 Go/h. Même nom de base que la HQ.
+- Event test : Nanna (2 Pocket 3).
 - **Benchmark** : tester Selects (offre gratuite) sur un event avant de coder les phases 2–3.
 
 ## Stack technique prévue
@@ -26,8 +33,7 @@ Python 3.11+, ffmpeg/ffprobe, PySceneDetect, librosa, faster-whisper (optionnel)
 
 ## Questions ouvertes
 
-- Modèle du Mac (année, RAM) et budget Apple Silicon.
-- Caméras, codecs HQ, format des proxys, heures et Go par event.
+- « NVIDIA » = PC gamer local (quelle RTX ?) ou GeForce NOW ?
+- Réglages Pocket 3 : H.264/H.265, 4K/1080p, D-Log M ?
 - Qui monte, et combien de contenus par semaine.
 - Stockage actuel des rushs et sauvegarde.
-- Event test pour la phase 1.
