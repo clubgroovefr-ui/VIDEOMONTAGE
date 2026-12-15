@@ -305,25 +305,84 @@ def _beds(clips, scores, ranked, total, n, sons, son_debut, log) -> list:
     return beds
 
 
-def _slots(total, bpm, phase, bps, drops, has_sync, n_slow) -> list:
+# Montée vers un drop : longueurs des plans (en temps) sur les 4 dernières mesures, de plus en plus courtes.
+MONTEE = {1: [4, 4, 2, 2, 1, 1, 1, 1], 2: [4, 4, 2, 2, 1, 1, 1, 1], 4: [8, 4, 2, 1, 1], 8: [8, 4, 2, 2], 16: [8, 8]}
+
+
+def energie_par_temps(x: np.ndarray, period: float, phase: float, total: float) -> np.ndarray:
+    """Énergie de la musique à chaque temps (volume + densité d'attaques), centrée-réduite."""
+    sr = beats.SR
+    n = int((total - phase) / period) + 1
+    if n < 2 or len(x) < sr:
+        return np.zeros(max(1, n))
+    env = beats.onset_envelope(x, sr)
+    fps = sr / beats.HOP
+    out = np.zeros(n)
+    for k in range(n):
+        a, b = phase + k * period, phase + (k + 1) * period
+        seg = x[int(a * sr):int(b * sr)]
+        rms = 10 * np.log10((seg.astype(np.float64) ** 2).mean() + 1e-10) if len(seg) else -100
+        ons = env[int(a * fps):int(b * fps)].sum() if int(b * fps) <= len(env) else 0.0
+        out[k] = rms + 3.0 * np.log1p(ons)
+    m, sd = np.median(out), out.std() + 1e-6
+    return (out - m) / sd
+
+
+def _coupes_musique(total, period, phase, bps, drops, energy) -> list:
+    """Instants de coupe qui suivent la structure du morceau.
+
+    - une coupe pile sur chaque drop, et toute la grille calée sur lui (mesures, phrases) ;
+    - les 4 mesures avant un drop : des plans de plus en plus courts (la montée) ;
+    - dans les passages calmes (break), des plans deux fois plus longs.
+    """
+    nb = int((total - phase) / period) + 1  # nombre de temps dans la partie
+    t_of = lambda k: phase + k * period  # noqa: E731
+    anchors = sorted({int(round((d - phase) / period)) for d in drops if 0 <= round((d - phase) / period) < nb})
+    pat = MONTEE.get(bps, MONTEE[4])
+    fixed, montee = {0}, set()
+    for a in anchors:
+        fixed.add(a)
+        pos = a
+        for L in reversed(pat):
+            if pos - L <= 2:
+                break
+            pos -= L
+            fixed.add(pos)
+        montee.update(range(pos, a))
+    ref = anchors[0] if anchors else 0
+    low = (energy < np.percentile(energy, 30)) if energy is not None and len(energy) >= 2 else np.zeros(nb + 1, bool)
+    low = np.concatenate([low, np.zeros(max(0, nb + 2 * bps - len(low)), bool)])
+    cuts = set(fixed)
+    for k in range(1, nb):
+        if (k - ref) % bps or k in montee:
+            continue
+        if bps <= 8 and (k - ref) % (2 * bps) and low[k - bps:k + bps].mean() > 0.7:
+            continue  # break : plan deux fois plus long, toujours calé sur la grille du drop
+        cuts.add(k)
+    cuts = {k for k in cuts if not (k in montee and k not in fixed)}
+    times = sorted({0.0} | {float(t_of(k)) for k in cuts if 0 < t_of(k) < total - 0.25} | {float(total)})
+    if len(times) > 2 and times[1] - times[0] < period * bps * 0.6 and times[1] - times[0] < 0.8:
+        del times[1]  # pas de micro-plan au tout début
+    if len(times) > 2 and times[-1] - times[-2] < period * bps * 0.5:
+        del times[-2]  # ni à la toute fin
+    return times
+
+
+def _slots(total, bpm, phase, bps, drops, has_sync, n_slow, energy=None) -> list:
     """Découpe une partie en cases calées sur les temps : [(debut, fin, type)] avec type libre/sync/ralenti.
 
     drops : positions des drops dans la partie (le 1er peut garder l'image synchro) ; n_slow ralentis,
     placés chacun juste après un drop.
     """
     drops = [d for d in (drops or []) if d is not None]
-    step = 60.0 / bpm * bps
-    cuts = list(np.arange(phase, total, step))
-    if not cuts or cuts[0] > 0.05:
-        cuts = [0.0] + cuts
-    cuts = [float(c) for c in cuts if total - c > step * 0.5] + [float(total)]
-    if len(cuts) > 2 and cuts[1] - cuts[0] < step * 0.4:
-        del cuts[1]  # pas de micro-plan au tout début
+    period = 60.0 / bpm
+    step = period * bps
+    cuts = _coupes_musique(total, period, phase, bps, drops, energy)
     slots = [[a, b, "libre"] for a, b in zip(cuts[:-1], cuts[1:])]
     if drops and has_sync:
-        d0 = drops[0]
+        d0 = phase + round((drops[0] - phase) / period) * period  # drop calé sur le temps
         for s in slots:
-            if s[0] <= d0 < s[1] or (d0 <= s[0] < d0 + step):
+            if s[0] - 0.02 <= d0 < s[1] - 0.02 or (d0 <= s[0] < d0 + step - 0.02):
                 s[2] = "sync"
     for i in range(min(n_slow, max(1, len(drops)) if n_slow else 0)):
         if len(slots) <= 3:
@@ -350,6 +409,46 @@ LONG = 30.0  # au-delà : montage en plusieurs parties qui racontent la soirée
 
 def _n_parties(total: float) -> int:
     return 1 if total <= LONG else int(min(6, max(2, round(total / 24))))
+
+
+def _intensite(z: dict, start: float, dur: float) -> float:
+    """Intensité visuelle d'un plan : mouvement, flashs de lumière, couleur (pour la marier au son)."""
+    a, b = int(start / HOP), max(int(start / HOP) + 1, int((start + dur) / HOP))
+    v = z["mouvement"][a:b].mean() + 0.6 * z["lumiere"][a:b].mean() + 0.3 * z["couleur"][a:b].mean()
+    return float(v) if np.isfinite(v) else 0.0
+
+
+def caler_geste(clip: Clip, start: float, dur: float, temps: list, marge: float = 1.0) -> float:
+    """Décale le plan (±1 s) pour qu'un pic visuel (bras levés, flash, saut) tombe sur la coupe et les kicks.
+
+    temps : positions des temps dans la case (0 = la coupe). Retourne le nouveau début du plan.
+    """
+    fps = 10.0
+    s0 = max(0.0, start - marge)
+    L = dur + 2 * marge
+    fr = _frames(clip, s0, L, 96, 54, fps)
+    if len(fr) < 4:
+        return start
+    f = fr.astype(np.float32)
+    mot = np.abs(np.diff(f, axis=0)).mean(axis=(1, 2))
+    lum = np.maximum(0, np.diff(f.mean(axis=(1, 2))))
+    acc = mot / (np.median(mot) + 1e-3) + 2.0 * lum / (np.median(lum) + 1.0)
+    acc = np.concatenate([[0.0], acc])
+    acc = np.convolve(acc, np.array([0.25, 0.5, 1.0, 0.5, 0.25]) / 2.5, mode="same")  # ±2 images de tolérance
+    w = [2.0 if abs(t) < 1e-6 else 1.0 for t in temps]
+    best, best_d = -1.0, 0.0
+    lim_hi = (clip.duration or 1e9) - dur - 0.2
+    for d in np.arange(-marge, marge + 1e-6, 0.1):
+        st = start + d
+        if st < 0 or st > lim_hi:
+            continue
+        idx = [int(round((st + t - s0) * fps)) for t in temps]
+        if any(i < 0 or i >= len(acc) for i in idx):
+            continue
+        sc = sum(wi * acc[i] for wi, i in zip(w, idx)) - 0.15 * abs(d)  # on reste proche du meilleur moment
+        if sc > best:
+            best, best_d = sc, float(d)
+    return round(start + best_d, 3)
 
 
 def _chevauche(clip: str, a: float, b: float, moments: list, marge: float = 1.0) -> bool:
@@ -443,8 +542,15 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
             bpm, phase = 124.0, 0.0
         sec["bpm"], sec["phase"] = round(float(bpm), 2), round(float(phase), 3)
         ns = n_slow_one if i in slow_secs else 0
-        for a, b, t in _slots(sec["dur"], bpm, phase, bps, sec["drops"], sec["sync"] is not None, ns):
-            all_slots.append({"a": t0 + a, "b": t0 + b, "type": t, "sec": i, "rel": a})
+        en = energie_par_temps(x, 60.0 / bpm, phase, sec["dur"])
+        for a, b, t in _slots(sec["dur"], bpm, phase, bps, sec["drops"], sec["sync"] is not None, ns, en):
+            ka, kb = int(max(0, a - phase) / (60.0 / bpm)), int(max(0, b - phase) / (60.0 / bpm)) + 1
+            e_slot = float(en[ka:max(ka + 1, kb)].mean()) if len(en) else 0.0
+            per = 60.0 / bpm
+            k0 = int(np.ceil((a - phase) / per - 1e-6))
+            tps = [round(phase + k * per - a, 3) for k in range(k0, k0 + 64) if phase + k * per < b - 0.05]
+            all_slots.append({"a": t0 + a, "b": t0 + b, "type": t, "sec": i, "rel": a, "energie": e_slot,
+                              "temps": tps or [0.0]})
         t0 += sec["dur"]
     step = 60.0 / sections[0]["bpm"] * bps
 
@@ -484,11 +590,11 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
         for j in range(k):
             a = e.start + j * (e.end - e.start) / k
             st = _best_window(scores[e.clip], a, a + (e.end - e.start) / k, step)
-            pool.append((e.score, Shot(byname[e.clip], st, step)))
+            pool.append((_intensite(scores[e.clip], st, step), Shot(byname[e.clip], st, step)))
         if len(pool) >= n_free + 12:
             break
     used, reserve = pool[:n_free], pool[n_free:]
-    log(f"  Reel {nom} : recadrage de {len(used)} plans…")
+    log(f"  Reel {nom} : recadrage de {len(used)} plans et calage des gestes sur les temps…")
     for _, s in used:
         cadrer(s)
 
@@ -500,16 +606,18 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
         n_i = sum(1 for s in all_slots if s["sec"] == i and s["type"] == "libre")
         groups.append(used[k:k + n_i])
         k += n_i
-    seqs = []
+    # Mariage image / son : dans chaque partie, le plan le plus intense va sur la case la plus énergique.
+    assign = {}
     for i, g in enumerate(groups):
-        g = sorted(g, key=lambda t: t[0])  # du plus calme au plus fort
-        d0 = sections[i]["drops"][0] if sections[i]["drops"] else None
-        n_before = (sum(1 for s in all_slots if s["sec"] == i and s["type"] == "libre" and s["rel"] < d0)
-                    if d0 is not None else len(g) // 3)
-        seqs.append(iter(g[:n_before] + list(reversed(g[n_before:]))))
+        idx = [k for k, sl in enumerate(all_slots) if sl["sec"] == i and sl["type"] == "libre"]
+        idx_sorted = sorted(idx, key=lambda k: all_slots[k]["energie"])
+        g_sorted = sorted(g, key=lambda t: t[0])
+        for k, shot in zip(idx_sorted, g_sorted):
+            assign[k] = shot
+    seqs = [iter(()) for _ in sections]
 
     out, slow_k = [], variante
-    for s in all_slots:
+    for ks, s in enumerate(all_slots):
         i, a, b, t = s["sec"], s["a"], s["b"], s["type"]
         sec = sections[i]
         if t == "sync":
@@ -528,12 +636,13 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
             cadrer(sh)
             d = _shot_dict(sh)
         else:
-            try:
-                sc_, sh = next(seqs[i])
-            except StopIteration:
+            if ks in assign:
+                sc_, sh = assign[ks]
+            else:
                 sc_, sh = used[len(out) % len(used)]
+            sh = Shot(sh.clip, caler_geste(sh.clip, sh.start, b - a, s["temps"]), sh.dur, sh.cx, sh.mode)
             d = _shot_dict(sh, sc_)
-        d.update(a=round(a, 3), b=round(b, 3), type=t, partie=i)
+        d.update(a=round(a, 3), b=round(b, 3), type=t, partie=i, temps=s["temps"])
         out.append(d)
     first = sections[0]
     return {
@@ -565,6 +674,7 @@ def edit_plan(plan: dict, byname: Dict[str, Clip], k: int, action: str) -> dict:
         (plan["exclus"] if action == "retirer" else plan["reserve"]).append(old)
     s = _shot(new, byname)
     s.dur = max(s.dur, p["b"] - p["a"])
+    s.start = caler_geste(s.clip, s.start, p["b"] - p["a"], p.get("temps") or [0.0])
     if plan.get("format") == "16:9":
         s.mode, s.cx = "plein", 0.5
     else:

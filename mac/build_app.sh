@@ -18,7 +18,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>Groove Cut</string>
   <key>CFBundleIdentifier</key><string>club.groove.groovecut</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
-  <key>CFBundleShortVersionString</key><string>0.12</string>
+  <key>CFBundleShortVersionString</key><string>0.13</string>
   <key>CFBundleExecutable</key><string>GrooveCut</string>
   <key>CFBundleIconFile</key><string>GrooveCut</string>
   <key>CFBundlePackageType</key><string>APPL</string>
