@@ -1,6 +1,6 @@
 #!/bin/bash
 # Propose les extraits d'un event puis les exporte en clips numérotés pour CapCut.
-# Usage : bash capcut_mac.sh "/Volumes/DD ESCU/NANNA" [--leger]
+# Usage : bash capcut_mac.sh "/Volumes/DISQUE/MON_EVENT" [--leger]
 set -e
 cd "$(dirname "$0")"
 ICI="$(pwd)"

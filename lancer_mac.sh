@@ -1,6 +1,6 @@
 #!/bin/bash
 # Installe (si besoin) et lance groovecut sur un ou plusieurs dossiers d'event.
-# Usage : bash lancer_mac.sh "/Volumes/DD ESCU/NANNA" "/Volumes/DD ESCU/NGOK"
+# Usage : bash lancer_mac.sh "/Volumes/DISQUE/MON_EVENT" "/Volumes/DISQUE/AUTRE_EVENT"
 set -e
 cd "$(dirname "$0")"
 ICI="$(pwd)"

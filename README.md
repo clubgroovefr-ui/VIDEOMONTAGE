@@ -47,9 +47,9 @@ Dans Premiere : **Fichier > Importer** le `.xml` → une séquence prête à mon
 ### Reels automatiques (le plus rapide)
 
 ```bash
-bash reels_mac.sh "/Volumes/DD ESCU/NANNA"                    # 3 Reels 9:16 de 20 s
-bash reels_mac.sh "/Volumes/DD ESCU/NANNA" --duree 25         # 15 à 30 s
-bash reels_mac.sh "/Volumes/DD ESCU/NANNA" --son ~/son.mp3 --son-debut 42
+bash reels_mac.sh "/Volumes/DISQUE/MON_EVENT"                    # 3 Reels 9:16 de 20 s
+bash reels_mac.sh "/Volumes/DISQUE/MON_EVENT" --duree 25         # 15 à 30 s
+bash reels_mac.sh "/Volumes/DISQUE/MON_EVENT" --son ~/son.mp3 --son-debut 42
 ```
 
 Chaque Reel : 1080×1920, recadré sur les visages (OpenCV) ou sur le mouvement des personnes (les LEDs et flashs sont ignorés) ; quand l'action est trop étalée, cadre carré sur fond flouté ; coupes calées sur les temps de la musique de l'event
@@ -60,8 +60,8 @@ Sortie : `<event>/groovecut/reels/`. CapCut ne sert plus qu'à une retouche (tex
 ### Monter dans CapCut
 
 ```bash
-bash capcut_mac.sh "/Volumes/DD ESCU/NANNA"            # clips HQ, sans réencodage (instantané)
-bash capcut_mac.sh "/Volumes/DD ESCU/NANNA" --leger    # clips 1080p, plus fluides sur un petit Mac
+bash capcut_mac.sh "/Volumes/DISQUE/MON_EVENT"            # clips HQ, sans réencodage (instantané)
+bash capcut_mac.sh "/Volumes/DISQUE/MON_EVENT" --leger    # clips 1080p, plus fluides sur un petit Mac
 ```
 
 Les clips arrivent dans `<event>/groovecut/capcut/`, numérotés dans l'ordre chronologique (`01_drop_…mp4`, `02_foule-mouvement_…mp4`). Dans CapCut : Importer, tout sélectionner, glisser sur la timeline.

@@ -1,0 +1,93 @@
+<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Groove Cut</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--acc:#e5ff00;--bg:#0e0e0e;--card:#1b1b1b;--txt:#f2f2f2;--mut:#9a9a9a}
+*{box-sizing:border-box}body{margin:0;font:15px -apple-system,system-ui,sans-serif;background:var(--bg);color:var(--txt)}
+header{display:flex;align-items:center;gap:14px;padding:18px 28px;border-bottom:1px solid #222}
+header h1{font-size:22px;margin:0;letter-spacing:.5px}header h1 b{color:var(--acc)}
+header .v{color:var(--mut);font-size:12px;margin-left:auto}
+main{max-width:980px;margin:0 auto;padding:24px 28px}
+h2{font-size:15px;color:var(--mut);font-weight:600;text-transform:uppercase;letter-spacing:1px;margin:28px 0 12px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.ev{background:var(--card);border-radius:12px;padding:16px;border:2px solid transparent;cursor:pointer}
+.ev:hover{border-color:#333}.ev.sel{border-color:var(--acc)}
+.ev .n{font-size:17px;font-weight:700}.ev .m{color:var(--mut);font-size:13px;margin-top:4px}
+.ev .ok{color:var(--acc);font-size:12px;margin-top:6px}
+button{background:var(--acc);color:#000;border:0;border-radius:10px;padding:12px 20px;font-size:15px;font-weight:700;cursor:pointer}
+button.sec{background:#2a2a2a;color:var(--txt);font-weight:600}
+button:disabled{opacity:.35;cursor:default}
+.row{display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+select{background:#2a2a2a;color:var(--txt);border:0;border-radius:8px;padding:10px;font-size:14px}
+.panel{background:var(--card);border-radius:14px;padding:20px;margin-top:16px}
+.bar{height:14px;background:#2a2a2a;border-radius:8px;overflow:hidden;margin:12px 0}
+.bar i{display:block;height:100%;background:var(--acc);width:0;transition:width .5s}
+.msg{color:var(--mut);font-size:14px}.err{color:#ff6b6b}
+video{width:200px;aspect-ratio:9/16;background:#000;border-radius:10px}
+.reels{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px}.reel{text-align:center;font-size:13px;color:var(--mut)}
+.empty{color:var(--mut);padding:20px;background:var(--card);border-radius:12px}
+</style></head><body>
+<header><h1>GROOVE <b>CUT</b></h1><span class="v" id="ver"></span><button class="sec" style="padding:6px 12px;font-size:12px" onclick="api('/api/quitter');document.body.innerHTML='<main><h2>Groove Cut est fermé.</h2></main>'">Quitter</button></header>
+<main>
+<div id="install" class="panel" style="display:none"><b>Première installation</b> (une seule fois, quelques minutes)
+<div class="bar"><i id="ibar"></i></div><div class="msg" id="imsg"></div></div>
+
+<h2>1. Choisis l'event</h2>
+<div id="events" class="grid"></div>
+<div class="row" style="margin-top:12px"><button class="sec" onclick="choisir()">Choisir un autre dossier…</button>
+<button class="sec" onclick="charger()">Actualiser</button></div>
+
+<h2>2. Réglages</h2>
+<div class="row">
+<label>Durée <select id="duree"><option>15</option><option selected>20</option><option>25</option><option>30</option></select> s</label>
+<label>Nombre de Reels <select id="var"><option>1</option><option>2</option><option selected>3</option></select></label>
+<label>Son <select id="sonmode" onchange="sonChange()"><option value="">musique de l'event</option><option value="f">mon fichier…</option></select></label>
+<span class="msg" id="sonnom"></span>
+</div>
+
+<h2>3. C'est parti</h2>
+<button id="go" onclick="lancer()" disabled>Faire les Reels</button>
+<div id="job" class="panel" style="display:none">
+<div id="jtitre"><b></b></div><div class="bar"><i id="bar"></i></div><div class="msg" id="jmsg"></div>
+<div id="res"></div></div>
+</main>
+<script>
+let sel=null, son='', etat='';
+const $=id=>document.getElementById(id);
+async function api(p){const r=await fetch(p);return r.json()}
+async function charger(){
+  const ev=await api('/api/events'); const g=$('events'); g.innerHTML='';
+  if(!ev.length){g.innerHTML='<div class="empty">Aucun event trouvé sur tes disques. Branche ton disque ou clique « Choisir un autre dossier ».</div>'}
+  ev.forEach(e=>{const d=document.createElement('div');d.className='ev'+(sel===e.chemin?' sel':'');
+    d.innerHTML=`<div class=n>${e.nom}</div><div class=m>${e.disque} · ${e.rushs} rushs</div>`+(e.reels?`<div class=ok>✓ ${e.reels} Reels déjà faits</div>`:'');
+    d.onclick=()=>{sel=e.chemin;charger();majBouton()};g.appendChild(d)});
+}
+async function choisir(){const r=await api('/api/choisir'); if(r.chemin){sel=r.chemin.replace(/\/$/,'');charger();majBouton()}}
+async function sonChange(){ if($('sonmode').value==='f'){const r=await api('/api/son'); son=r.chemin||''; if(!son)$('sonmode').value='';}
+  else son=''; $('sonnom').textContent=son?son.split('/').pop():''}
+function majBouton(){$('go').disabled=!sel||etat==='travail'||etat==='installation'}
+async function lancer(){
+  const q=new URLSearchParams({event:sel,duree:$('duree').value,variantes:$('var').value,son});
+  const r=await api('/api/lancer?'+q); if(!r.ok)alert(r.erreur); poll();
+}
+function ouvrir(p,rev){api('/api/ouvrir?'+new URLSearchParams({chemin:p,reveler:rev?'1':''}))}
+async function poll(){
+  const s=await api('/api/state'); etat=s.etape; $('ver').textContent='v'+s.version+(s.maj?' · '+s.maj:'');
+  $('install').style.display=s.etape==='installation'?'block':'none';
+  if(s.etape==='installation'){$('ibar').style.width=(s.progress*100)+'%';$('imsg').textContent=s.message}
+  if(['travail','fini','erreur'].includes(s.etape)&&s.event){
+    $('job').style.display='block'; $('jtitre').querySelector('b').textContent=s.event.split('/').pop();
+    $('bar').style.width=(s.progress*100)+'%';
+    $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':(s.etape==='fini'?'Terminé !':s.message);
+    if(s.etape==='fini'&&s.resultat&&!$('res').dataset.done){
+      const R=s.resultat; $('res').dataset.done=1;
+      $('res').innerHTML='<div class=reels>'+R.reels.map(f=>`<div class=reel><video controls src="/api/video?p=${encodeURIComponent(f)}"></video><br>${f.split('/').pop()}</div>`).join('')+'</div>'+
+       `<div class=row style="margin-top:16px"><button onclick='ouvrir(${JSON.stringify(R.dossier)})'>Ouvrir le dossier des Reels</button>
+        <button class=sec onclick='ouvrir(${JSON.stringify(R.extraits)})'>Voir tous les extraits</button></div>`;
+      charger();
+    }
+    if(s.etape==='travail')$('res').innerHTML='',delete $('res').dataset.done;
+  }
+  majBouton(); setTimeout(poll, s.etape==='travail'||s.etape==='installation'?1000:3000);
+}
+charger(); poll();
+</script></body></html>

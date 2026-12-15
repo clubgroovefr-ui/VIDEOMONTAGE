@@ -1,6 +1,6 @@
 #!/bin/bash
 # Fabrique des Reels 9:16 prets a poster pour un event.
-# Usage : bash reels_mac.sh "/Volumes/DD ESCU/NANNA" [--duree 25] [--son musique.mp3]
+# Usage : bash reels_mac.sh "/Volumes/DISQUE/MON_EVENT" [--duree 25] [--son musique.mp3]
 set -e
 cd "$(dirname "$0")"
 ICI="$(pwd)"

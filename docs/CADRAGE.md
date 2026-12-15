@@ -1,19 +1,18 @@
 # Cadrage — résumé
 
-Document complet (recherche, comparatif d'outils, risques, roadmap) : https://claude.ai/artifact/6GHG5vyrRuYeSCQ7tezqTT
+Document complet (recherche, comparatif d'outils, risques, roadmap) : document de cadrage interne.
 
 ## Décisions proposées (à valider)
 
 - **Pas de logiciel de montage maison** : le goulot est le dérush. On construit un pipeline d'ingest / indexation / pré-montage, et Premiere Pro reste l'outil de finition.
 - **IA vidéo dans le cloud sur proxys** (Gemini API, ≈ 0,02–0,09 $ par heure de rush) plutôt qu'en local.
-- **Matériel** : le MacBook Pro 2016 (i5 2 cœurs, 8 Go, Monterey) est bloqué en Premiere 25 (Premiere 26 exige macOS 14). Machine de montage à trouver maintenant : PC NVIDIA existant, PC cloud (Shadow) ou Mac Apple Silicon.
+- **Matériel** : les Mac Intel sous macOS 12 sont bloqués en Premiere 25 (Premiere 26 exige macOS 14) ; l'outil reste conçu pour tourner sur ce type de machine.
 
 ## Caméras
 
 - Surtout 2× DJI Osmo Pocket 3 ; 20 à 100 Go par event.
 - HQ : MP4 H.264 ou H.265 (HEVC), jusqu'à 4K.
 - Proxy auto `.LRF` (vérifié) : H.264 1280×720, 29,97 i/s, ~9,75 Mb/s, AAC mono, ≈ 4,4 Go/h. Même nom de base que la HQ.
-- Event test : Nanna (2 Pocket 3).
 - **Benchmark** : tester Selects (offre gratuite) sur un event avant de coder les phases 2–3.
 
 ## Stack technique prévue
