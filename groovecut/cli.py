@@ -158,8 +158,8 @@ def main(argv=None):
     r.add_argument("event")
     r.add_argument("--variantes", type=int, default=3, help="nombre de Reels (défaut 3)")
     r.add_argument("--duree", type=float, default=20.0, help="durée d'un Reel en s (15 à 30, défaut 20)")
-    r.add_argument("--son", help="fichier audio à utiliser à la place de la musique de l'event")
-    r.add_argument("--son-debut", type=float, default=0.0, help="début dans le fichier --son (s)")
+    r.add_argument("--son", nargs="*", help="un ou plusieurs fichiers audio (un par Reel) à la place de la musique de l'event")
+    r.add_argument("--son-debut", type=float, default=None, help="début forcé dans le son (s) ; sinon calé sur le drop")
     r.set_defaults(func=cmd_reels)
 
     a = p.parse_args(argv)

@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -32,6 +32,8 @@ REPO = "clubgroovefr-ui/VIDEOMONTAGE"
 REF = "claude/project-thread-grlbw2"
 FFMPEG_URL = "https://evermeet.cx/ffmpeg/{tool}-9.1.zip"
 VIDEO_EXT = {".lrf", ".mp4", ".mov"}
+AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".aif", ".aiff", ".flac"}
+SONS = Path.home() / "Music" / "Groove Cut Sons"
 
 STATE = {"etape": "pret", "message": "", "progress": 0.0, "event": "", "resultat": None,
          "erreur": "", "log": [], "maj": ""}
@@ -176,6 +178,12 @@ def find_events() -> list:
     return events
 
 
+def list_sons() -> list:
+    SONS.mkdir(parents=True, exist_ok=True)
+    return [{"nom": f.stem, "chemin": str(f)} for f in sorted(SONS.iterdir(), key=lambda f: f.name.lower())
+            if f.is_file() and f.suffix.lower() in AUDIO_EXT and not f.name.startswith(".")]
+
+
 def run_job(event: str, duree: float, variantes: int, son: str) -> None:
     py = str(VENV / "bin" / "python")
     envv = dict(os.environ, PYTHONPATH=str(CODE), PATH=f"{BIN}:{os.environ.get('PATH', '')}",
@@ -204,7 +212,13 @@ def run_job(event: str, duree: float, variantes: int, son: str) -> None:
         STATE["progress"] = 0.6
         # 2. Reels
         cmd = [py, "-m", "groovecut", "reels", event, "--duree", str(duree), "--variantes", str(variantes)]
-        if son:
+        if son == "tous":
+            import random
+            files = [x["chemin"] for x in list_sons()]
+            random.shuffle(files)
+            if files:
+                cmd += ["--son"] + files
+        elif son:
             cmd += ["--son", son]
         p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=envv)
         done = 0
@@ -274,9 +288,24 @@ class Handler(BaseHTTPRequestHandler):
                 if path not in cur:
                     f.write_text(json.dumps([path] + cur))
             self._json({"chemin": path})
-        elif u.path == "/api/son":
-            path = osa('POSIX path of (choose file with prompt "Choisis le son (mp3, wav, m4a)")')
-            self._json({"chemin": path})
+        elif u.path == "/api/sons":
+            self._json({"dossier": str(SONS), "sons": list_sons()})
+        elif u.path == "/api/ajouter_son":
+            out = osa('set L to choose file with prompt "Choisis un ou plusieurs sons (mp3, wav, m4a)" '
+                      'with multiple selections allowed\nset R to ""\nrepeat with f in L\n'
+                      'set R to R & POSIX path of f & linefeed\nend repeat\nreturn R')
+            SONS.mkdir(parents=True, exist_ok=True)
+            added = 0
+            for line in out.splitlines():
+                f = Path(line.strip())
+                if f.is_file() and f.suffix.lower() in AUDIO_EXT:
+                    shutil.copy2(f, SONS / f.name)
+                    added += 1
+            self._json({"ajoutes": added, "sons": list_sons()})
+        elif u.path == "/api/ouvrir_sons":
+            SONS.mkdir(parents=True, exist_ok=True)
+            subprocess.run(["open", str(SONS)], check=False)
+            self._json({"ok": True})
         elif u.path == "/api/lancer":
             if STATE["etape"] in ("travail", "installation"):
                 msg = "un traitement est déjà en cours" if STATE["etape"] == "travail" else "installation en cours, patiente"

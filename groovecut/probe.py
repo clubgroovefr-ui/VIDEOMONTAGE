@@ -35,6 +35,11 @@ class Clip:
         return self.fps_num / self.fps_den
 
     @property
+    def slowmo(self) -> float:
+        """Facteur de ralenti (ex. 8.0 pour du 240 i/s lu à 30), 0 sinon."""
+        return float(self.extra.get("ralenti", 0))
+
+    @property
     def is_proxy(self) -> bool:
         return self.analysis_path.suffix.lower() in PROXY_EXTS
 
@@ -96,6 +101,18 @@ def scan(folder: Path) -> List[Clip]:
             for s in hq_info.get("streams", []):
                 if s.get("codec_type") == "video":
                     clip.hq_width, clip.hq_height = int(s.get("width", 0)), int(s.get("height", 0))
+                    break
+        # Ralenti DJI : vidéo sans son + fichier .AAC à côté (son en temps réel, plus court).
+        if clip.audio_channels == 0:
+            for ext in (".AAC", ".aac"):
+                aac = clip.analysis_path.with_suffix(ext)
+                if aac.exists():
+                    try:
+                        adur = float(ffprobe(aac).get("format", {}).get("duration", 0) or 0)
+                    except (subprocess.CalledProcessError, ValueError):
+                        adur = 0
+                    if adur > 0 and clip.duration / adur > 1.5:
+                        clip.extra["ralenti"] = round(clip.duration / adur, 1)
                     break
         # Caméra = nom du sous-dossier direct (CAM-A, POCKET-1...) sinon vide.
         rel = clip.analysis_path.relative_to(folder)

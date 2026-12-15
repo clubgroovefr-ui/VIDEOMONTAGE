@@ -24,6 +24,9 @@ select{background:#2a2a2a;color:var(--txt);border:0;border-radius:8px;padding:10
 .msg{color:var(--mut);font-size:14px}.err{color:#ff6b6b}
 video{width:200px;aspect-ratio:9/16;background:#000;border-radius:10px}
 .reels{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px}.reel{text-align:center;font-size:13px;color:var(--mut)}
+.sons{display:flex;flex-direction:column;gap:6px}
+.son{background:var(--card);border-radius:10px;padding:10px 14px;cursor:pointer;border:2px solid transparent;display:flex;gap:10px;align-items:center}
+.son.sel{border-color:var(--acc)} .son small{color:var(--mut)}
 .empty{color:var(--mut);padding:20px;background:var(--card);border-radius:12px}
 </style></head><body>
 <header><h1>GROOVE <b>CUT</b></h1><span class="v" id="ver"></span><button class="sec" style="padding:6px 12px;font-size:12px" onclick="api('/api/quitter');document.body.innerHTML='<main><h2>Groove Cut est fermé.</h2></main>'">Quitter</button></header>
@@ -40,9 +43,12 @@ video{width:200px;aspect-ratio:9/16;background:#000;border-radius:10px}
 <div class="row">
 <label>Durée <select id="duree"><option>15</option><option selected>20</option><option>25</option><option>30</option></select> s</label>
 <label>Nombre de Reels <select id="var"><option>1</option><option>2</option><option selected>3</option></select></label>
-<label>Son <select id="sonmode" onchange="sonChange()"><option value="">musique de l'event</option><option value="f">mon fichier…</option></select></label>
-<span class="msg" id="sonnom"></span>
 </div>
+<h2>Son</h2>
+<div id="sons" class="sons"></div>
+<div class="row" style="margin-top:10px"><button class="sec" onclick="ajouterSon()">Ajouter des sons…</button>
+<button class="sec" onclick="api('/api/ouvrir_sons')">Ouvrir le dossier des sons</button>
+<span class="msg">Le Reel se cale tout seul sur le drop du morceau.</span></div>
 
 <h2>3. C'est parti</h2>
 <button id="go" onclick="lancer()" disabled>Faire les Reels</button>
@@ -51,7 +57,7 @@ video{width:200px;aspect-ratio:9/16;background:#000;border-radius:10px}
 <div id="res"></div></div>
 </main>
 <script>
-let sel=null, son='', etat='';
+let sel=null, son='', etat='', SONS=[];
 const $=id=>document.getElementById(id);
 async function api(p){const r=await fetch(p);return r.json()}
 async function charger(){
@@ -62,8 +68,18 @@ async function charger(){
     d.onclick=()=>{sel=e.chemin;charger();majBouton()};g.appendChild(d)});
 }
 async function choisir(){const r=await api('/api/choisir'); if(r.chemin){sel=r.chemin.replace(/\/$/,'');charger();majBouton()}}
-async function sonChange(){ if($('sonmode').value==='f'){const r=await api('/api/son'); son=r.chemin||''; if(!son)$('sonmode').value='';}
-  else son=''; $('sonnom').textContent=son?son.split('/').pop():''}
+function dessinerSons(){
+  const box=$('sons'); box.innerHTML='';
+  const opts=[{v:'',t:"Musique de l'event",d:'le son du set, autour du meilleur drop'}];
+  if(SONS.length>1)opts.push({v:'tous',t:'Un son différent par Reel',d:SONS.length+' sons dans ta bibliothèque'});
+  SONS.forEach(x=>opts.push({v:x.chemin,t:x.nom,d:''}));
+  opts.forEach(o=>{const d=document.createElement('div');d.className='son'+(son===o.v?' sel':'');
+    d.innerHTML=`<b>${o.t}</b> <small>${o.d}</small>`;d.onclick=()=>{son=o.v;dessinerSons()};box.appendChild(d)});
+  if(!SONS.length){const d=document.createElement('div');d.className='msg';
+    d.textContent='Ta bibliothèque de sons est vide : clique « Ajouter des sons… » (mp3, wav, m4a libres de droits).';box.appendChild(d)}
+}
+async function chargerSons(){const r=await api('/api/sons');SONS=r.sons;if(son&&son!=='tous'&&!SONS.find(x=>x.chemin===son))son='';dessinerSons()}
+async function ajouterSon(){const r=await api('/api/ajouter_son');SONS=r.sons;dessinerSons()}
 function majBouton(){$('go').disabled=!sel||etat==='travail'||etat==='installation'}
 async function lancer(){
   const q=new URLSearchParams({event:sel,duree:$('duree').value,variantes:$('var').value,son});
@@ -89,5 +105,5 @@ async function poll(){
   }
   majBouton(); setTimeout(poll, s.etape==='travail'||s.etape==='installation'?1000:3000);
 }
-charger(); poll();
+charger(); chargerSons(); poll();
 </script></body></html>

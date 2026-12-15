@@ -160,9 +160,51 @@ def _render_shot(shot: Shot, frames: int, dst: Path, fade_out: bool = False) -> 
     subprocess.run(["ffmpeg", "-v", "error", "-y"] + base, check=True)
 
 
+def track_drops(path: str, total: float, n: int = 3) -> List[tuple]:
+    """Trouve les drops d'un morceau. Retourne [(debut_du_passage, position_du_drop_dans_le_passage)]."""
+    x = beats.load_audio(path, 0, 24 * 3600)
+    if len(x) < beats.SR * 5:
+        return [(0.0, None)]
+    dur = len(x) / beats.SR
+    hop = int(beats.SR * HOP)
+    k = len(x) // hop
+    fr = x[: k * hop].reshape(k, hop)
+    freqs = np.fft.rfftfreq(hop, 1 / beats.SR)
+    band = (freqs >= 35) & (freqs <= 150)
+    bass = 10 * np.log10((np.abs(np.fft.rfft(fr * np.hanning(hop), axis=1))[:, band] ** 2).sum(axis=1) + 1e-10)
+    w = int(4 / HOP)
+    c = np.concatenate([[0.0], np.cumsum(bass)])
+    i = np.arange(k)
+    prev = (c[i] - c[np.maximum(0, i - w)]) / np.maximum(1, i - np.maximum(0, i - w))
+    nxt = (c[np.minimum(k, i + w)] - c[i]) / np.maximum(1, np.minimum(k, i + w) - i)
+    jump = nxt - prev
+    jump[: int(6 / HOP)] = -np.inf          # pas de drop dans les 6 premières secondes
+    jump[max(0, k - int(4 / HOP)):] = -np.inf
+    pre = total * 0.35
+    found = []
+    best = None
+    for _ in range(n):
+        j = int(np.argmax(jump))
+        if not np.isfinite(jump[j]) or jump[j] < 3:  # moins de 3 dB : pas un vrai drop
+            break
+        if best is None:
+            best = float(jump[j])
+        elif jump[j] < 0.7 * best:  # les autres « drops » doivent être comparables au premier
+            break
+        t = j * HOP
+        start = min(max(0.0, t - pre), max(0.0, dur - total))
+        found.append((start, t - start))
+        jump[max(0, j - int(30 / HOP)): j + int(30 / HOP)] = -np.inf
+    if not found:  # morceau sans drop net : on part du passage le plus intense
+        e = (fr ** 2).mean(axis=1)
+        m = np.convolve(e, np.ones(int(total / HOP)), mode="valid")
+        found = [(float(np.argmax(m) * HOP), None)] if len(m) else [(0.0, None)]
+    return found
+
+
 def build_reel(name: str, bed_src: str, bed_start: float, total: float,
                drop_at: Optional[float], sync_clip: Optional[Clip],
-               pool: List[Shot], beats_per_shot: int, out: Path) -> dict:
+               pool: List[Shot], beats_per_shot: int, out: Path, slowmo: Optional[Shot] = None) -> dict:
     """Assemble un Reel. pool = plans candidats, déjà triés du plus calme au plus fort."""
     x = beats.load_audio(bed_src, bed_start, total)
     bpm, phase, conf = beats.beat_grid(x)
@@ -182,9 +224,25 @@ def build_reel(name: str, bed_src: str, bed_start: float, total: float,
         for k, (a, b) in enumerate(slots):
             if a <= drop_at < b or (drop_at <= a < drop_at + step):
                 sync_slots.add(k)
-    n_free = len(slots) - len(sync_slots)
+    # Ralenti : un plan long (>= 3 s) juste après le drop.
+    slow_slot = None
+    if slowmo is not None and len(slots) > 3:
+        if sync_slots:
+            k0 = max(sync_slots) + 1
+        elif drop_at is not None:
+            k0 = next((k for k, (a, b) in enumerate(slots) if a <= drop_at < b), len(slots) // 2) + 1
+        else:
+            k0 = len(slots) // 2
+        if k0 < len(slots) - 1:
+            k1 = k0
+            while k1 < len(slots) - 2 and slots[k1][1] - slots[k0][0] < 3.0:
+                k1 += 1
+            merged = (slots[k0][0], slots[k1][1])
+            slots = slots[:k0] + [merged] + slots[k1 + 1:]
+            slow_slot = k0
+    n_free = len(slots) - len(sync_slots) - (1 if slow_slot is not None else 0)
     if drop_at is not None:
-        n_before = sum(1 for k, (a, _) in enumerate(slots) if k not in sync_slots and a < drop_at)
+        n_before = sum(1 for k, (a, _) in enumerate(slots) if k not in sync_slots and k != slow_slot and a < drop_at)
     else:
         n_before = n_free // 3
     free = pool[: n_free]
@@ -198,7 +256,9 @@ def build_reel(name: str, bed_src: str, bed_start: float, total: float,
         for k, (a, b) in enumerate(slots):
             f0, f1 = int(round(a * FPS)), int(round(b * FPS))
             frames = max(1, f1 - f0)
-            if k in sync_slots:
+            if k == slow_slot:
+                shot = slowmo
+            elif k in sync_slots:
                 shot = Shot(sync_clip, bed_start + a, b - a)
                 shot.mode, shot.cx = framing(sync_clip, shot.start, shot.dur)
             else:
@@ -226,7 +286,9 @@ def build_reel(name: str, bed_src: str, bed_start: float, total: float,
 
 def make_reels(clips: List[Clip], scores: Dict[str, Dict[str, np.ndarray]], extracts: List[Extract],
                out_dir: Path, n_variants: int = 3, total: float = 20.0,
-               son: Optional[str] = None, son_debut: float = 0.0, log=print) -> List[dict]:
+               son=None, son_debut: Optional[float] = None, log=print) -> List[dict]:
+    """son : None (musique de l'event), un chemin, ou une liste de chemins (un par Reel, en boucle)."""
+    sons = [son] if isinstance(son, str) else list(son or [])
     byname = {c.name: c for c in clips}
     ranked = sorted(extracts, key=lambda e: -e.score)
     if out_dir.exists():
@@ -235,8 +297,17 @@ def make_reels(clips: List[Clip], scores: Dict[str, Dict[str, np.ndarray]], extr
 
     # Sons de base : les extraits avec les drops les plus forts (un par variante, rushs différents si possible).
     beds = []
-    if son:
-        beds = [(son, son_debut, None, None)] * n_variants
+    if sons:
+        for v in range(n_variants):
+            path = sons[v % len(sons)]
+            if son_debut is not None:
+                beds.append((path, son_debut, None, None))
+                continue
+            drops = track_drops(path, total, n=max(1, n_variants))
+            st, at = drops[(v // len(sons)) % len(drops)]
+            log(f"  Son {Path(path).name} : drop à {st + (at or 0):.0f} s" if at is not None
+                else f"  Son {Path(path).name} : pas de drop net, passage le plus intense")
+            beds.append((path, st, at, None))
     else:
         seen = set()
         cands = sorted(ranked, key=lambda e: -float(scores[e.clip]["drop"][int(e.start / HOP):int(e.end / HOP) + 1].max(initial=0)))
@@ -261,6 +332,9 @@ def make_reels(clips: List[Clip], scores: Dict[str, Dict[str, np.ndarray]], extr
     styles = [("A_best-of", 4), ("B_energie", 2), ("C_ambiance", 8)]
     results = []
     used = set()
+    slows = [c for c in clips if c.slowmo]
+    if slows:
+        log(f"  {len(slows)} ralenti(s) trouvé(s), placé(s) après le drop.")
     for v in range(n_variants):
         label, bps = styles[v % len(styles)]
         bed_src, bed_start, drop_at, sync_clip = beds[v % len(beds)]
@@ -269,6 +343,8 @@ def make_reels(clips: List[Clip], scores: Dict[str, Dict[str, np.ndarray]], extr
         pool = []
         step_guess = 60 / 124 * bps
         for e in fresh:
+            if byname[e.clip].slowmo:
+                continue  # les ralentis ont leur place dédiée
             if sync_clip is not None and e.clip == sync_clip.name and \
                     not (e.end < bed_start or e.start > bed_start + total):
                 continue  # ce passage est déjà utilisé comme son + image synchronisée
@@ -285,10 +361,17 @@ def make_reels(clips: List[Clip], scores: Dict[str, Dict[str, np.ndarray]], extr
             s.mode, s.cx = framing(s.clip, s.start, s.dur)
             shots.append((e.score, s))
         shots = [s for _, s in sorted(shots, key=lambda t: t[0])]  # du plus calme au plus fort
+        slow = None
+        if slows:
+            sc = slows[v % len(slows)]
+            d = 4.0
+            st = _best_window(scores[sc.name], 0.5, max(0.5, sc.duration - 0.5), d) if sc.name in scores else 0.5
+            slow = Shot(sc, st, d)
+            slow.mode, slow.cx = framing(sc, st, d)
         out = out_dir / f"reel_{label}.mp4"
-        source = "son fourni" if son else "musique de l'event"
+        source = Path(bed_src).name if sons else "musique de l'event"
         log(f"  Reel {label} : montage ({source})…")
-        info = build_reel(label, bed_src, bed_start, total, drop_at, sync_clip, shots, bps, out)
+        info = build_reel(label, bed_src, bed_start, total, drop_at, sync_clip, shots, bps, out, slowmo=slow)
         log(f"  -> {out.name} : {info['plans']} plans, {info['bpm']} BPM, {info['duree']} s")
         results.append(info)
     return results
