@@ -286,7 +286,8 @@ def make_reels(clips: List[Clip], scores: Dict[str, Dict[str, np.ndarray]], extr
             shots.append((e.score, s))
         shots = [s for _, s in sorted(shots, key=lambda t: t[0])]  # du plus calme au plus fort
         out = out_dir / f"reel_{label}.mp4"
-        log(f"  Reel {label} : montage ({'son fourni' if son else "musique de l'event"})…")
+        source = "son fourni" if son else "musique de l'event"
+        log(f"  Reel {label} : montage ({source})…")
         info = build_reel(label, bed_src, bed_start, total, drop_at, sync_clip, shots, bps, out)
         log(f"  -> {out.name} : {info['plans']} plans, {info['bpm']} BPM, {info['duree']} s")
         results.append(info)
