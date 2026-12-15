@@ -34,7 +34,7 @@ if [ ! -x .venv/bin/python ]; then
   .venv/bin/python -m pip install -q --upgrade pip
 fi
 .venv/bin/python -c "import numpy" 2>/dev/null || .venv/bin/python -m pip install -q "numpy>=1.20"
-.venv/bin/python -c "import cv2" 2>/dev/null || .venv/bin/python -m pip install -q "opencv-python-headless<5" || echo "(detection de visages indisponible, recadrage sur le mouvement seulement)"
+.venv/bin/python -c "import cv2" 2>/dev/null || .venv/bin/python -m pip install -q --only-binary :all: "opencv-python-headless<5" || echo "(detection de visages indisponible, recadrage sur le mouvement seulement)"
 
 # 4. Analyse de chaque event
 for ev in "$@"; do
