@@ -10,11 +10,11 @@ export PATH="$ICI/bin:$PATH"
 # 1. ffmpeg / ffprobe (binaires statiques Intel, pas de Homebrew)
 for outil in ffmpeg ffprobe; do
   if ! command -v "$outil" >/dev/null 2>&1; then
-    echo "Téléchargement de $outil…"
-    if [ "$outil" = ffmpeg ]; then url="https://evermeet.cx/ffmpeg/getrelease/zip"; else url="https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip"; fi
-    curl -fL "$url" -o "bin/$outil.zip"
-    unzip -o -q "bin/$outil.zip" -d bin && rm "bin/$outil.zip"
-    chmod +x "bin/$outil"
+    echo "Telechargement de ${outil} ..."
+    # Builds statiques Intel d'evermeet.cx (l'API getrelease a ete supprimee : URL directe versionnee).
+    curl -fL "https://evermeet.cx/ffmpeg/${outil}-9.1.zip" -o "bin/${outil}.zip"
+    unzip -o -q "bin/${outil}.zip" -d bin && rm "bin/${outil}.zip"
+    chmod +x "bin/${outil}"
   fi
 done
 ffmpeg -version | head -1
