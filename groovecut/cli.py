@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 
 from . import analyze as an
-from . import premiere, report
+from . import capcut, premiere, report
 from .probe import scan
 from .select import DEFAULT_WEIGHTS, Extract, pick_extracts, score_event
 
@@ -85,6 +85,24 @@ def cmd_premiere(a):
     print(f"Séquence Premiere : {out}")
 
 
+def cmd_capcut(a):
+    _check_ffmpeg()
+    event = Path(a.event).expanduser().resolve()
+    clips = {c.name: c for c in scan(event)}
+    src = Path(a.selection) if a.selection else event / "groovecut" / "extraits.json"
+    if not src.exists():
+        sys.exit(f"Introuvable : {src}. Lance d'abord : groovecut extraits \"{event}\"")
+    sel = json.loads(src.read_text(encoding="utf-8"))
+    extracts = [Extract(clip=d["clip"], start=d["start"], end=d["end"], score=d["score"],
+                        raisons=d["raisons"], source=d["source"], hq=d["hq"]) for d in sel
+                if d["clip"] in clips]
+    extracts = _order(extracts, clips)
+    out = Path(a.sortie) if a.sortie else event / "groovecut" / "capcut"
+    print(f"Export de {len(extracts)} clips vers {out} ({'1080p léger' if a.leger else 'qualité HQ, sans réencodage'})")
+    files = capcut.export(extracts, out, leger=a.leger)
+    print(f"\n{len(files)} clips prêts. Dans CapCut : Importer > sélectionne tout le dossier {out}")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="groovecut", description="Propose des extraits à partir des rushs d'un event.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -109,6 +127,13 @@ def main(argv=None):
     s.add_argument("event")
     s.add_argument("--sortie")
     s.set_defaults(func=cmd_premiere)
+
+    k = sub.add_parser("capcut", help="exporte les extraits en clips HQ numérotés, à glisser dans CapCut")
+    k.add_argument("event")
+    k.add_argument("--selection", help="selection.json téléchargé depuis le rapport (défaut : tous les extraits)")
+    k.add_argument("--leger", action="store_true", help="réencode en 1080p H.264 (plus fluide sur un petit Mac)")
+    k.add_argument("--sortie")
+    k.set_defaults(func=cmd_capcut)
 
     a = p.parse_args(argv)
     a.func(a)

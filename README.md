@@ -44,6 +44,16 @@ groovecut premiere ~/Downloads/selection.json "/Volumes/SSD/2026-08-20_nanna"
 
 Dans Premiere : **Fichier > Importer** le `.xml` → une séquence prête à monter, sur la HQ.
 
+### Monter dans CapCut
+
+```bash
+bash capcut_mac.sh "/Volumes/DD ESCU/NANNA"            # clips HQ, sans réencodage (instantané)
+bash capcut_mac.sh "/Volumes/DD ESCU/NANNA" --leger    # clips 1080p, plus fluides sur un petit Mac
+```
+
+Les clips arrivent dans `<event>/groovecut/capcut/`, numérotés dans l'ordre chronologique (`01_drop_…mp4`, `02_foule-mouvement_…mp4`). Dans CapCut : Importer, tout sélectionner, glisser sur la timeline.
+Pour n'exporter que ta sélection : `groovecut capcut <event> --selection selection.json`.
+
 L'analyse est mise en cache : relancer avec d'autres réglages est instantané.
 
 ## Pipeline complet (cible)
