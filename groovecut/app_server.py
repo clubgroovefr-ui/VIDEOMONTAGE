@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.8.0"
+VERSION = "0.8.2"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -118,7 +118,8 @@ def check_update() -> None:
             CODE.mkdir(parents=True, exist_ok=True)
             shutil.move(str(tmp / "groovecut"), str(CODE / "groovecut"))
             mark.write_text(sha)
-            STATE["maj"] = "mise à jour installée (relance l'app pour l'appliquer)"
+            STATE["maj"] = "mise à jour installée, redémarrage…"
+            restart_when_idle()
         shutil.rmtree(tmp, ignore_errors=True)
     except Exception:
         STATE["maj"] = "pas de mise à jour automatique"
@@ -131,6 +132,32 @@ def _is_root(folder: Path) -> bool:
 def _files(folder: Path):
     """Fichiers d'un event ; à la racine d'un disque, seulement ceux de la racine."""
     return folder.iterdir() if _is_root(folder) else folder.rglob("*")
+
+
+def code_id() -> str:
+    """Identifiant du code qui tourne : build de l'app + commit de la mise à jour."""
+    b = (CODE / "BUILD").read_text().strip() if (CODE / "BUILD").exists() else "?"
+    sha = (CODE / ".sha").read_text().strip()[:7] if (CODE / ".sha").exists() else ""
+    return f"build {b}" + (f" · maj {sha}" if sha else "")
+
+
+RUNNING_ID = ""
+
+
+def restart_when_idle() -> None:
+    """Relance le serveur sur le nouveau code dès qu'aucun traitement ne tourne (la page se reconnecte seule)."""
+    def loop():
+        while STATE["etape"] in ("travail", "installation"):
+            time.sleep(2)
+        time.sleep(1)
+        os.chdir(str(CODE))
+        os.execve(sys.executable, [sys.executable, "-m", "groovecut.app_server"],
+                  dict(os.environ, GROOVECUT_NO_BROWSER="1"))
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def _rerr(e: Exception) -> str:
+    return f"{e} (v{VERSION}, {RUNNING_ID})"
 
 
 def count_rushs(folder: Path) -> int:
@@ -281,7 +308,7 @@ def run_preparer(event: str, duree: float, style: str, son: str, variante: int) 
         log("Storyboard prêt.")
     except Exception as e:  # noqa: BLE001
         with LOCK:
-            STATE.update(etape="erreur", erreur=str(e))
+            STATE.update(etape="erreur", erreur=_rerr(e))
 
 
 def run_hd(event: str) -> None:
@@ -308,7 +335,7 @@ def run_hd(event: str) -> None:
         notify("Groove Cut", f"Ton Reel HD est prêt ({Path(event).name})")
     except Exception as e:  # noqa: BLE001
         with LOCK:
-            STATE.update(etape="erreur", erreur=f"rendu HD : {e}")
+            STATE.update(etape="erreur", erreur="rendu HD : " + _rerr(e))
         notify("Groove Cut", "Problème pendant le rendu HD, ouvre l'app pour voir le détail.")
 
 
@@ -356,10 +383,10 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
         elif u.path == "/api/ping":
-            self._json({"ok": True, "version": VERSION})
+            self._json({"ok": True, "version": VERSION, "code": RUNNING_ID, "etape": STATE["etape"]})
         elif u.path == "/api/state":
             with LOCK:
-                self._json(dict(STATE, version=VERSION, installe=env_ok()))
+                self._json(dict(STATE, version=VERSION, code=RUNNING_ID, installe=env_ok()))
         elif u.path == "/api/events":
             self._json(find_events())
         elif u.path == "/api/choisir":
@@ -485,7 +512,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global RUNNING_ID
     SUP.mkdir(parents=True, exist_ok=True)
+    RUNNING_ID = code_id()
     threading.Thread(target=check_update, daemon=True).start()
     if not env_ok():
         def first():

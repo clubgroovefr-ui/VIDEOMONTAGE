@@ -148,7 +148,9 @@ async function hd(){const r=await api('/api/hd?event='+enc(sel)); if(!r.ok){aler
 function ouvrir(p,rev){api('/api/ouvrir?'+new URLSearchParams({chemin:p,reveler:rev?'1':''}))}
 let avant='';
 async function poll(){
-  const s=await api('/api/state'); etat=s.etape; tache=s.tache; $('ver').textContent='v'+s.version+(s.maj?' · '+s.maj:'');
+  let s; try{s=await api('/api/state')}catch(e){$('ver').textContent='reconnexion…';setTimeout(poll,1500);return}
+  if(window.CODE&&window.CODE!==s.version+s.code){location.reload();return} window.CODE=s.version+s.code;
+  etat=s.etape; tache=s.tache; $('ver').textContent='v'+s.version+' · '+s.code+(s.maj?' · '+s.maj:'');
   $('install').style.display=s.etape==='installation'?'block':'none';
   if(s.etape==='installation'){$('ibar').style.width=(s.progress*100)+'%';$('imsg').textContent=s.message}
   if(['travail','fini','erreur'].includes(s.etape)&&s.event){
