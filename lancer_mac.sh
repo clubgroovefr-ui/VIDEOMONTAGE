@@ -1,0 +1,44 @@
+#!/bin/bash
+# Installe (si besoin) et lance groovecut sur un ou plusieurs dossiers d'event.
+# Usage : bash lancer_mac.sh "/Volumes/DD ESCU/NANNA" "/Volumes/DD ESCU/NGOK"
+set -e
+cd "$(dirname "$0")"
+ICI="$(pwd)"
+mkdir -p bin
+export PATH="$ICI/bin:$PATH"
+
+# 1. ffmpeg / ffprobe (binaires statiques Intel, pas de Homebrew)
+for outil in ffmpeg ffprobe; do
+  if ! command -v "$outil" >/dev/null 2>&1; then
+    echo "Téléchargement de $outil…"
+    if [ "$outil" = ffmpeg ]; then url="https://evermeet.cx/ffmpeg/getrelease/zip"; else url="https://evermeet.cx/ffmpeg/getrelease/ffprobe/zip"; fi
+    curl -fL "$url" -o "bin/$outil.zip"
+    unzip -o -q "bin/$outil.zip" -d bin && rm "bin/$outil.zip"
+    chmod +x "bin/$outil"
+  fi
+done
+ffmpeg -version | head -1
+
+# 2. Python >= 3.8
+PY=""
+for c in "$HOME/anaconda3/bin/python3" "$HOME/opt/anaconda3/bin/python3" "$HOME/miniconda3/bin/python3" python3 /usr/bin/python3; do
+  if command -v "$c" >/dev/null 2>&1 && "$c" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' 2>/dev/null; then PY="$c"; break; fi
+done
+if [ -z "$PY" ]; then echo "Aucun Python 3.8+ trouvé. Installe-le depuis python.org puis relance."; exit 1; fi
+echo "Python : $("$PY" --version)"
+
+# 3. Environnement isolé + installation
+if [ ! -x .venv/bin/groovecut ]; then
+  "$PY" -m venv .venv
+  .venv/bin/python -m pip install -q --upgrade pip
+  .venv/bin/python -m pip install -q .
+fi
+
+# 4. Analyse de chaque event
+for ev in "$@"; do
+  echo; echo "=== $ev ==="
+  debut=$(date +%s)
+  .venv/bin/groovecut extraits "$ev"
+  echo "Temps total : $(( $(date +%s) - debut )) s"
+done
+[ -n "$1" ] && open "$1/groovecut/extraits.html"
