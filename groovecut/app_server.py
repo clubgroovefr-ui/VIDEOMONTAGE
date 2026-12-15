@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.8.2"
+VERSION = "0.9.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -34,6 +34,10 @@ FFMPEG_URL = "https://evermeet.cx/ffmpeg/{tool}-9.1.zip"
 VIDEO_EXT = {".lrf", ".mp4", ".mov"}
 AUDIO_EXT = {".mp3", ".wav", ".m4a", ".aac", ".aif", ".aiff", ".flac"}
 SONS = Path.home() / "Music" / "Groove Cut Sons"
+LIB = Path.home() / "Movies" / "Groove Cut Reels"
+LOGO = SUP / "logo.png"
+REGLAGES = SUP / "reglages.json"
+REGLAGES_DEF = {"ville": "Lille", "compte": "", "dj": "", "fin_texte": "Groove Club · booking DJ"}
 
 STATE = {"etape": "pret", "tache": "", "message": "", "progress": 0.0, "event": "", "resultat": None,
          "erreur": "", "log": [], "maj": ""}
@@ -80,7 +84,8 @@ def setup(progress_base=0.0, progress_span=0.15) -> None:
     if subprocess.run([str(py), "-c", "import numpy"], capture_output=True).returncode != 0:
         log("Installation : numpy…")
         subprocess.run([str(py), "-m", "pip", "install", "-q", "numpy>=1.20"], check=True)
-    STATE["progress"] = progress_base + progress_span * 0.8
+    STATE["progress"] = progress_base + progress_span * 0.7
+    ensure_pillow()
     if subprocess.run([str(py), "-c", "import cv2"], capture_output=True).returncode != 0:
         log("Installation : détection de visages (OpenCV)…")
         r = subprocess.run([str(py), "-m", "pip", "install", "-q", "--only-binary", ":all:",
@@ -88,6 +93,14 @@ def setup(progress_base=0.0, progress_span=0.15) -> None:
         if r.returncode != 0:
             log("Détection de visages indisponible : le cadrage suivra le mouvement.")
     STATE["progress"] = progress_base + progress_span
+
+
+def ensure_pillow() -> None:
+    """Pillow sert à dessiner les textes et le logo de l'habillage."""
+    py = VENV / "bin" / "python"
+    if subprocess.run([str(py), "-c", "import PIL"], capture_output=True).returncode != 0:
+        log("Installation : module d'habillage (Pillow)…")
+        subprocess.run([str(py), "-m", "pip", "install", "-q", "--only-binary", ":all:", "pillow"], check=True)
 
 
 def check_update() -> None:
@@ -356,6 +369,91 @@ def plan_public(event: str):
 PLAN_LOCK = threading.Lock()
 
 
+def reglages() -> dict:
+    r = dict(REGLAGES_DEF)
+    if REGLAGES.exists():
+        try:
+            r.update(json.loads(REGLAGES.read_text(encoding="utf-8")))
+        except ValueError:
+            pass
+    return r
+
+
+def fiche(id_: str):
+    if not id_ or "/" in id_ or ".." in id_ or not LIB.exists():
+        return None
+    for f in LIB.rglob(id_ + ".json"):
+        return f
+    return None
+
+
+def entree(f: Path) -> dict:
+    e = json.loads(f.read_text(encoding="utf-8"))
+    e["id"] = f.stem
+    e["chemin"] = str(f.with_name(e["fichier"]))
+    e["chemin_habille"] = str(f.with_name(e["habille"])) if e.get("habille") and f.with_name(e["habille"]).exists() else ""
+    e["dossier"] = str(f.parent)
+    return e
+
+
+def biblio() -> list:
+    if not LIB.exists():
+        return []
+    out = []
+    for f in LIB.rglob("*.json"):
+        try:
+            e = entree(f)
+            if Path(e["chemin"]).exists():
+                out.append(e)
+        except (ValueError, KeyError, OSError):
+            continue
+    return sorted(out, key=lambda e: e.get("valide_le", ""), reverse=True)
+
+
+def valider(reel: str) -> dict:
+    src = Path(reel)
+    if src.suffix.lower() != ".mp4" or not src.exists() or "groovecut" not in src.parts:
+        raise ValueError("Reel introuvable")
+    event = src.parents[2].name if len(src.parents) > 2 else "event"
+    m = re.match(r"reel_([A-Z])_([^_]+)", src.stem)
+    style = m.group(2) if m else ""
+    stamp = time.strftime("%Y-%m-%d_%H%M%S")
+    dest = LIB / event
+    dest.mkdir(parents=True, exist_ok=True)
+    stem = re.sub(r"[^\w\-]+", "-", f"{stamp}_{event}_{style}").strip("-")
+    shutil.copy2(src, dest / (stem + ".mp4"))
+    plan = {}
+    pf = src.parents[1] / "plan" / "plan.json"
+    if pf.exists():
+        try:
+            plan = json.loads(pf.read_text(encoding="utf-8"))
+        except ValueError:
+            pass
+    e = {"fichier": stem + ".mp4", "event": event, "valide_le": time.strftime("%Y-%m-%d %H:%M"),
+         "style": plan.get("nom", style), "duree": plan.get("duree"),
+         "son": Path(plan["son"]["src"]).stem if plan.get("son", {}).get("externe") else "musique de l'event",
+         "statut": {"insta": False, "tiktok": False}, "habille": "", "habillage": {}, "post": {}}
+    (dest / (stem + ".json")).write_text(json.dumps(e, ensure_ascii=False, indent=1), encoding="utf-8")
+    return entree(dest / (stem + ".json"))
+
+
+def run_habiller(f: Path) -> None:
+    try:
+        with LOCK:
+            STATE.update(etape="travail", tache="habiller", progress=0.1, event=str(f), resultat=None,
+                         erreur="", log=[])
+        ensure_pillow()
+        log("Habillage en cours…")
+        STATE["progress"] = 0.3
+        _gc("habiller", f, on_line=lambda line: log(line.strip()))
+        with LOCK:
+            STATE.update(etape="fini", progress=1.0, resultat={"id": f.stem})
+        log("Habillage prêt !")
+    except Exception as e:  # noqa: BLE001
+        with LOCK:
+            STATE.update(etape="erreur", erreur="habillage : " + _rerr(e))
+
+
 def osa(script: str) -> str:
     r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
     return r.stdout.strip()
@@ -456,6 +554,77 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "erreur": str(e)}, 500)
             finally:
                 PLAN_LOCK.release()
+        elif u.path == "/api/valider":
+            try:
+                self._json({"ok": True, "entree": valider(q.get("reel", ""))})
+            except (ValueError, OSError) as e:
+                self._json({"ok": False, "erreur": str(e)}, 400)
+        elif u.path == "/api/biblio":
+            self._json({"dossier": str(LIB), "reels": biblio(), "logo": LOGO.exists(), "reglages": reglages()})
+        elif u.path == "/api/biblio_maj":
+            f = fiche(q.get("id", ""))
+            if not f:
+                return self._json({"ok": False, "erreur": "introuvable"}, 404)
+            e = json.loads(f.read_text(encoding="utf-8"))
+            k, v = q.get("k", ""), q.get("v", "")
+            if k in ("insta", "tiktok"):
+                e.setdefault("statut", {})[k] = v == "1"
+            elif k in ("legende", "hashtags", "accroche"):
+                e.setdefault("post", {})[k] = v
+            else:
+                return self._json({"ok": False, "erreur": "champ inconnu"}, 400)
+            f.write_text(json.dumps(e, ensure_ascii=False, indent=1), encoding="utf-8")
+            self._json({"ok": True, "entree": entree(f)})
+        elif u.path == "/api/reglages":
+            r = reglages()
+            for k in REGLAGES_DEF:
+                if k in q:
+                    r[k] = q[k][:200]
+            if any(k in q for k in REGLAGES_DEF):
+                SUP.mkdir(parents=True, exist_ok=True)
+                REGLAGES.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
+            self._json(r)
+        elif u.path == "/api/logo_importer":
+            path = osa('POSIX path of (choose file with prompt "Choisis ton logo (PNG avec fond transparent, idéalement)")')
+            ok = False
+            if path and Path(path).is_file():
+                SUP.mkdir(parents=True, exist_ok=True)
+                if path.lower().endswith(".png"):
+                    shutil.copy2(path, LOGO)
+                else:
+                    subprocess.run(["sips", "-s", "format", "png", path, "--out", str(LOGO)], capture_output=True)
+                ok = LOGO.exists()
+            self._json({"ok": ok})
+        elif u.path == "/api/logo":
+            if not LOGO.exists():
+                return self._json({"erreur": "pas de logo"}, 404)
+            body = LOGO.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        elif u.path == "/api/post":
+            f = fiche(q.get("id", ""))
+            if not f:
+                return self._json({"erreur": "introuvable"}, 404)
+            from groovecut.post import suggestions
+            e, r = entree(f), reglages()
+            self._json({"entree": e, "idees": suggestions(e["event"], r["ville"], dj=r["dj"], compte=r["compte"])})
+        elif u.path == "/api/habiller":
+            if STATE["etape"] in ("travail", "installation"):
+                return self._json({"ok": False, "erreur": "un traitement est déjà en cours"}, 409)
+            f = fiche(q.get("id", ""))
+            if not f:
+                return self._json({"ok": False, "erreur": "introuvable"}, 404)
+            e = json.loads(f.read_text(encoding="utf-8"))
+            e["habillage"] = {"logo": str(LOGO) if q.get("logo") == "1" and LOGO.exists() else "",
+                              "accroche": q.get("accroche", "")[:120], "ligne": q.get("ligne", "")[:80],
+                              "fin": q.get("fin") == "1", "fin_texte": q.get("fin_texte", "")[:80]}
+            f.write_text(json.dumps(e, ensure_ascii=False, indent=1), encoding="utf-8")
+            threading.Thread(target=run_habiller, daemon=True, args=(f,)).start()
+            self._json({"ok": True})
         elif u.path == "/api/image":
             p = Path(q.get("p", ""))
             if p.suffix.lower() != ".jpg" or "groovecut" not in p.parts or not p.exists():
@@ -474,7 +643,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": True})
         elif u.path == "/api/video":
             p = Path(q.get("p", ""))
-            if p.suffix.lower() != ".mp4" or "groovecut" not in p.parts or not p.exists():
+            inlib = str(p.resolve()).startswith(str(LIB.resolve()) + os.sep)
+            if p.suffix.lower() != ".mp4" or not ("groovecut" in p.parts or inlib) or not p.exists():
                 return self._json({"erreur": "introuvable"}, 404)
             size = p.stat().st_size
             rng = self.headers.get("Range", "")

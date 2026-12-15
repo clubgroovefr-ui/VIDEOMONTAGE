@@ -7,6 +7,7 @@ dependencies = ["numpy>=1.20"]
 
 [project.optional-dependencies]
 visages = ["opencv-python-headless<5"]
+habillage = ["pillow"]
 
 [project.scripts]
 groovecut = "groovecut.cli:main"

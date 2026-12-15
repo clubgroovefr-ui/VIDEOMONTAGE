@@ -224,6 +224,21 @@ def cmd_rendu(a):
     print(f"-> {out} ({info['plans']} plans, {time.time() - t0:.0f} s)")
 
 
+def cmd_habiller(a):
+    """Habille un Reel de la bibliothèque d'après les réglages enregistrés dans sa fiche .json."""
+    _check_ffmpeg()
+    from . import habillage
+    fiche = Path(a.fiche)
+    e = json.loads(fiche.read_text(encoding="utf-8"))
+    src = fiche.with_name(e["fichier"])
+    dst = fiche.with_name(src.stem + "_habille.mp4")
+    t0 = time.time()
+    habillage.habiller(str(src), str(dst), e.get("habillage", {}))
+    e["habille"] = dst.name
+    fiche.write_text(json.dumps(e, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"-> {dst} ({time.time() - t0:.0f} s)")
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(prog="groovecut", description="Propose des extraits à partir des rushs d'un event.")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -285,6 +300,10 @@ def main(argv=None):
     rd.add_argument("--apercu", action="store_true")
     rd.add_argument("--sortie")
     rd.set_defaults(func=cmd_rendu)
+
+    hb = sub.add_parser("habiller", help="ajoute logo, accroche, nom de l'event et carton de fin à un Reel validé")
+    hb.add_argument("fiche", help="fiche .json du Reel dans la bibliothèque")
+    hb.set_defaults(func=cmd_habiller)
 
     a = p.parse_args(argv)
     a.func(a)

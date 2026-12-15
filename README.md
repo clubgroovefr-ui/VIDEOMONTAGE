@@ -64,7 +64,10 @@ python -m groovecut plan EVENT --style A --duree 20      # storyboard : <event>/
 python -m groovecut retoucher PLAN.json 3 changer        # case 3 : changer | retirer | cadrage
 python -m groovecut rendu PLAN.json --apercu             # aperçu 360x640 depuis les proxys (quelques secondes)
 python -m groovecut rendu PLAN.json                      # le Reel HD 1080x1920, seulement celui-là
+python -m groovecut habiller FICHE.json                  # logo, accroche, ligne de l'event, carton de fin
 ```
+
+Bibliothèque des Reels validés : `~/Movies/Groove Cut Reels/<event>/` (un .mp4 + une fiche .json : statut posté, légende, hashtags, habillage).
 
 ### Monter dans CapCut
 

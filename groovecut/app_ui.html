@@ -39,6 +39,20 @@ video{width:200px;aspect-ratio:9/16;background:#000;border-radius:10px}
 .leg{font-size:12px;color:var(--mut)}.leg b{font-weight:600}
 .busy{opacity:.5;pointer-events:none}
 .res2{display:flex;gap:20px;align-items:flex-start;flex-wrap:wrap;margin-top:12px}
+.lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:14px}
+.card{background:var(--card);border-radius:12px;padding:10px;font-size:13px}
+.card video{width:100%;height:auto}.card .n{font-weight:700;margin:6px 0 2px}.card .m{color:var(--mut);font-size:12px}
+.card .bt{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.card .bt button{padding:6px 10px;font-size:12px}
+.chk{display:inline-flex;gap:4px;align-items:center;margin-right:10px;font-size:12px}
+input[type=text],textarea{background:#2a2a2a;color:var(--txt);border:0;border-radius:8px;padding:10px;font-size:14px;width:100%;font-family:inherit}
+textarea{min-height:110px}
+.f{display:grid;grid-template-columns:240px 1fr;gap:20px}.f label.l{display:block;color:var(--mut);font-size:12px;margin:12px 0 4px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.chip{background:#2a2a2a;border-radius:14px;padding:5px 10px;font-size:12px;cursor:pointer}
+.chip:hover{background:#3a3a3a}
+.vz{position:relative;width:240px}.vz video{width:240px}.sz{position:absolute;inset:0;pointer-events:none;display:none}
+.sz div{position:absolute;background:rgba(255,60,60,.28)}
+.tip{font-size:13px;margin:8px 0}.tip small{color:var(--mut)}.badge{font-size:10px;padding:2px 6px;border-radius:6px;background:#333;margin-left:6px}
+.badge.v{background:#2d4a1e}.badge.r{background:#5a2323}
 </style></head><body>
 <header><h1>GROOVE <b>CUT</b></h1><span class="v" id="ver"></span><button class="sec" style="padding:6px 12px;font-size:12px" onclick="api('/api/quitter');document.body.innerHTML='<main><h2>Groove Cut est fermé.</h2></main>'">Quitter</button></header>
 <main>
@@ -77,6 +91,44 @@ video{width:200px;aspect-ratio:9/16;background:#000;border-radius:10px}
 <button id="bhd" onclick="hd()">Rendre en HD</button><span class="msg" id="pmsg"></span></div>
 <div class="res2"><div id="vap"></div><div id="vhd"></div></div>
 </div>
+
+<h2>4. Mes Reels validés</h2>
+<div class="row" style="margin-bottom:12px"><span class="msg" id="libinfo"></span>
+<button class="sec" onclick="ouvrir(LIBDIR)">Ouvrir la bibliothèque</button></div>
+<div id="lib" class="lib"></div>
+
+<div id="fiche" class="panel" style="display:none">
+<div class="row" style="justify-content:space-between"><b id="ftitre"></b><button class="sec" onclick="$('fiche').style.display='none'">Fermer</button></div>
+<div class="f" style="margin-top:12px">
+<div><div class="vz"><video id="fvid" controls playsinline></video><div class="sz" id="sz">
+<div style="left:0;right:0;top:0;height:11.46%"></div><div style="left:0;right:0;bottom:0;height:17.19%"></div>
+<div style="left:0;top:11.46%;bottom:17.19%;width:5.56%"></div><div style="right:0;top:11.46%;bottom:17.19%;width:12.04%"></div></div></div>
+<label class="chk" style="margin-top:8px"><input type="checkbox" onchange="$('sz').style.display=this.checked?'block':'none'"> Montrer les zones cachées par Insta / TikTok</label>
+<div class="msg" id="fver" style="margin-top:6px"></div></div>
+<div>
+<b>Habillage</b>
+<label class="l">Logo</label>
+<div class="row"><img id="logo" style="max-height:40px;display:none;background:#333;border-radius:6px;padding:4px">
+<label class="chk"><input type="checkbox" id="hlogo" checked> en haut à gauche + en fin de Reel</label>
+<button class="sec" style="padding:6px 10px;font-size:12px" onclick="importerLogo()">Importer mon logo…</button></div>
+<label class="l">Accroche (les 2,5 premières secondes, gros texte)</label>
+<input type="text" id="hacc" maxlength="120" placeholder="ex. POV : t'étais au …"><div class="chips" id="cacc"></div>
+<label class="l">Ligne de l'event (en bas, tout le long)</label><input type="text" id="hlig" maxlength="80">
+<label class="l"><input type="checkbox" id="hfin" checked> Carton de fin (logo + texte, 1,8 s)</label>
+<input type="text" id="hfint" maxlength="80" onchange="reg('fin_texte',this.value)">
+<div class="row" style="margin-top:12px"><button onclick="habiller()">Habiller ce Reel</button><span class="msg" id="hmsg"></span></div>
+
+<b style="display:block;margin-top:26px">Préparer le post</b>
+<label class="l">Légende (propositions ci-dessous, modifiable)</label><textarea id="pleg" onchange="maj('legende',this.value)"></textarea>
+<div class="chips" id="cleg"></div>
+<label class="l">Hashtags (5 maximum)</label><input type="text" id="ptag" onchange="maj('hashtags',this.value)">
+<div class="row" style="margin-top:10px"><button class="sec" onclick="copier()">Copier légende + hashtags</button><span class="msg" id="pmsg2"></span></div>
+<label class="l">Mes infos (réutilisées pour tous les Reels)</label>
+<div class="row"><input type="text" id="rville" style="width:120px" placeholder="Ville" onchange="reg('ville',this.value)">
+<input type="text" id="rcompte" style="width:170px" placeholder="@ton_compte" onchange="reg('compte',this.value)">
+<input type="text" id="rdj" style="width:150px" placeholder="Nom du DJ (option)" onchange="reg('dj',this.value)"></div>
+<b style="display:block;margin-top:22px">Pour le reach</b><div id="tips"></div>
+</div></div></div>
 </main>
 <script>
 let sel=null, son='', etat='', tache='', SONS=[], style='A', PLAN=null;
@@ -146,6 +198,45 @@ async function apercu(){
 }
 async function hd(){const r=await api('/api/hd?event='+enc(sel)); if(!r.ok){alert(r.erreur);return} poll()}
 function ouvrir(p,rev){api('/api/ouvrir?'+new URLSearchParams({chemin:p,reveler:rev?'1':''}))}
+
+let LIBDIR='', FID=null, LIBR=[];
+async function chargerLib(){
+  const r=await api('/api/biblio'); LIBDIR=r.dossier; LIBR=r.reels;
+  $('libinfo').textContent=r.reels.length?r.reels.length+' Reel(s) validé(s)':'Aucun Reel validé pour l\'instant : rends un Reel en HD puis clique « Valider ».';
+  $('lib').innerHTML=r.reels.map(e=>`<div class=card><video preload=metadata controls src="/api/video?p=${enc(e.chemin_habille||e.chemin)}"></video>
+   <div class=n>${e.event} · ${e.style||''}</div><div class=m>${e.valide_le}${e.chemin_habille?' · habillé ✓':''}</div>
+   <div style="margin-top:6px"><label class=chk><input type=checkbox ${e.statut&&e.statut.insta?'checked':''} onchange="majId('${e.id}','insta',this.checked?1:0)"> posté Insta</label>
+   <label class=chk><input type=checkbox ${e.statut&&e.statut.tiktok?'checked':''} onchange="majId('${e.id}','tiktok',this.checked?1:0)"> posté TikTok</label></div>
+   <div class=bt><button onclick="ouvrirFiche('${e.id}')">Habiller et poster</button><button class=sec onclick='ouvrir(${JSON.stringify(e.chemin_habille||e.chemin)},1)'>Finder</button></div></div>`).join('');
+  if(r.logo){$('logo').src='/api/logo?t='+Date.now();$('logo').style.display='inline'}
+}
+async function majId(id,k,v){await api(`/api/biblio_maj?id=${enc(id)}&k=${k}&v=${enc(v)}`)}
+function maj(k,v){if(FID)majId(FID,k,v)}
+async function reg(k,v){await api(`/api/reglages?${k}=${enc(v)}`)}
+async function valider(reel){const r=await api('/api/valider?reel='+enc(reel)); if(!r.ok){alert(r.erreur);return}
+  await chargerLib(); ouvrirFiche(r.entree.id); $('fiche').scrollIntoView({behavior:'smooth'})}
+async function importerLogo(){const r=await api('/api/logo_importer'); if(r.ok){$('logo').src='/api/logo?t='+Date.now();$('logo').style.display='inline'}}
+function chips(box,list,cb){$(box).innerHTML='';list.forEach(t=>{const c=document.createElement('span');c.className='chip';c.textContent=t.length>60?t.slice(0,60)+'…':t;c.onclick=()=>cb(t);$(box).appendChild(c)})}
+async function ouvrirFiche(id){
+  FID=id; const r=await api('/api/post?id='+enc(id)); const e=r.entree, I=r.idees, R=(await api('/api/reglages'));
+  $('fiche').style.display='block'; $('ftitre').textContent=e.event+' · '+(e.style||'')+' · '+e.valide_le;
+  $('fvid').src='/api/video?p='+enc(e.chemin_habille||e.chemin)+'&t='+Date.now();
+  $('fver').textContent=e.chemin_habille?'Version habillée (l\'originale est gardée à côté).':'Version brute, pas encore habillée.';
+  const h=e.habillage||{}, p=e.post||{};
+  $('hacc').value=h.accroche||''; $('hlig').value=h.ligne||(e.event+' · '+R.ville); $('hfin').checked=h.fin!==false; $('hfint').value=h.fin_texte||R.fin_texte;
+  chips('cacc',I.accroches,t=>$('hacc').value=t);
+  $('pleg').value=p.legende||I.legendes[0]; $('ptag').value=p.hashtags||I.hashtags.join(' ');
+  chips('cleg',I.legendes,t=>{$('pleg').value=t;maj('legende',t)});
+  $('rville').value=R.ville; $('rcompte').value=R.compte; $('rdj').value=R.dj;
+  $('tips').innerHTML=I.conseils.map(c=>`<div class=tip>${c.t}<span class="badge ${c.sur.startsWith('vérifié')?'v':(c.sur==='risque'?'r':'')}">${c.sur}</span><br><small>${c.src}</small></div>`).join('');
+}
+async function habiller(){
+  const q=new URLSearchParams({id:FID,logo:$('hlogo').checked?'1':'0',accroche:$('hacc').value,ligne:$('hlig').value,fin:$('hfin').checked?'1':'0',fin_texte:$('hfint').value});
+  const r=await api('/api/habiller?'+q); if(!r.ok){alert(r.erreur);return} $('hmsg').textContent='Habillage en cours…'; poll();
+}
+async function copier(){const t=$('pleg').value+'\n\n'+$('ptag').value; maj('legende',$('pleg').value); maj('hashtags',$('ptag').value);
+  try{await navigator.clipboard.writeText(t);$('pmsg2').textContent='Copié ! Colle-le dans Insta ou TikTok.'}catch(e){$('pleg').select();document.execCommand('copy');$('pmsg2').textContent='Copié.'}}
+
 let avant='';
 async function poll(){
   let s; try{s=await api('/api/state')}catch(e){$('ver').textContent='reconnexion…';setTimeout(poll,1500);return}
@@ -154,20 +245,21 @@ async function poll(){
   $('install').style.display=s.etape==='installation'?'block':'none';
   if(s.etape==='installation'){$('ibar').style.width=(s.progress*100)+'%';$('imsg').textContent=s.message}
   if(['travail','fini','erreur'].includes(s.etape)&&s.event){
-    $('job').style.display='block'; $('jtitre').querySelector('b').textContent=s.event.split('/').pop()+(s.tache==='hd'?' · rendu HD':' · préparation');
+    $('job').style.display='block'; $('jtitre').querySelector('b').textContent=s.event.split('/').pop()+(s.tache==='hd'?' · rendu HD':(s.tache==='habiller'?' · habillage':' · préparation'));
     $('bar').style.width=(s.progress*100)+'%';
     const ig=(s.etape==='fini'&&s.resultat&&s.resultat.ignores&&s.resultat.ignores.length)?'<div class=leg style="margin-top:8px">'+s.resultat.ignores.length+' fichier(s) ignoré(s), le reste est traité :<br>'+s.resultat.ignores.map(x=>'· '+x).join('<br>')+'</div>':'';
     $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':(s.etape==='fini'?'Terminé !'+ig:s.message);
   }
   const cle=s.etape+s.tache+s.event;
-  if(s.etape==='fini'&&cle!==avant&&s.event===sel){
+  if(s.etape==='fini'&&cle!==avant&&(s.event===sel||s.tache==='habiller')){
     if(s.tache==='preparer'){await chargerPlan()}
     if(s.tache==='hd'&&s.resultat&&s.resultat.reel){const R=s.resultat;
       $('vhd').innerHTML=`<div class=reel><video controls src="/api/video?p=${enc(R.reel)}"></video><br>${R.reel.split('/').pop()}</div>
-       <div class=row style="margin-top:10px"><button onclick='ouvrir(${JSON.stringify(R.dossier)})'>Ouvrir le dossier des Reels</button></div>`;charger()}
+       <div class=row style="margin-top:10px"><button onclick='valider(${JSON.stringify(R.reel)})'>Valider : ajouter à ma bibliothèque</button><button class=sec onclick='ouvrir(${JSON.stringify(R.dossier)})'>Ouvrir le dossier</button></div>`;charger()}
+    if(s.tache==='habiller'&&s.resultat){$('hmsg').textContent='Habillé ✓';await chargerLib(); if(FID===s.resultat.id)ouvrirFiche(FID)}
   }
   avant=cle;
   majBouton(); setTimeout(poll, occupe()?1000:3000);
 }
-dessinerStyles(); charger(); chargerSons(); poll();
+dessinerStyles(); charger(); chargerSons(); chargerLib(); poll();
 </script></body></html>
