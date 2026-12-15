@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.13.0"
+VERSION = "0.14.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -37,7 +37,25 @@ SONS = Path.home() / "Music" / "Groove Cut Sons"
 LIB = Path.home() / "Movies" / "Groove Cut Reels"
 LOGO = SUP / "logo.png"
 REGLAGES = SUP / "reglages.json"
-REGLAGES_DEF = {"ville": "Lille", "compte": "", "dj": "", "fin_texte": "Groove Club · booking DJ"}
+REGLAGES_DEF = {"ville": "Lille", "compte": "", "dj": "", "fin_texte": "Groove Club · booking DJ",
+                "sig_mot": "GROOVE CLUB", "sig_style": "video", "fin_mode": "carton"}
+LUT = SUP / "luts" / "lut.cube"
+FONTS_DIR = SUP / "fonts"
+COULEUR_DEF = {"look": "club", "force": 2, "auto": True, "nettete": True, "bruit": False, "vignette": False, "lut": False}
+
+
+def police_actuelle():
+    if FONTS_DIR.exists():
+        for f in sorted(FONTS_DIR.iterdir()):
+            if f.suffix.lower() in (".otf", ".ttf", ".ttc"):
+                return f
+    return None
+
+
+def couleur_args(c: dict) -> str:
+    d = dict(c)
+    d["lut"] = str(LUT) if c.get("lut") and LUT.exists() else ""
+    return json.dumps(d)
 
 STATE = {"etape": "pret", "tache": "", "message": "", "progress": 0.0, "event": "", "resultat": None,
          "erreur": "", "log": [], "maj": ""}
@@ -317,6 +335,8 @@ def run_preparer(event: str, duree: float, style: str, son: str, variante: int, 
         _gc("plan", event, "--duree", duree, "--style", style, "--variante", variante, "--format", fmt,
             *_son_args(son),
             on_line=lambda line: noter(line) or log(line.strip()))
+        log("Couleur…")
+        _gc("couleur", plan_path(event), couleur_args(reglages().get("couleur") or COULEUR_DEF))
         with LOCK:
             STATE.update(etape="fini", progress=1.0, resultat={"plan": str(plan_path(event)), "ignores": ignores})
         log("Storyboard prêt.")
@@ -453,7 +473,9 @@ def plan_public(event: str):
             "apercu": str(ap) if ap.exists() and ap.stat().st_mtime >= f.stat().st_mtime else "",
             "plans": [{"type": x["type"], "a": x["a"], "b": x["b"], "mode": x.get("mode"),
                        "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "partie": x.get("partie", 0), "favori": est(favs, x)} for x in p["plans"]],
-            "format": p.get("format", "9:16"), "favoris": len(favs), "deja": len(deja)}
+            "format": p.get("format", "9:16"), "favoris": len(favs), "deja": len(deja),
+            "couleur": dict(COULEUR_DEF, **{k: v for k, v in (p.get("couleur") or {}).items() if k != "lut"},
+                            lut=bool((p.get("couleur") or {}).get("lut")))}
 
 
 PLAN_LOCK = threading.Lock()
@@ -811,7 +833,7 @@ class Handler(BaseHTTPRequestHandler):
                     "16:9" if q.get("format") == "16:9" else "9:16")).start()
             self._json({"ok": True})
         elif u.path == "/api/plan":
-            self._json({"plan": plan_public(q.get("event", ""))})
+            self._json({"plan": plan_public(q.get("event", "")), "lut_dispo": LUT.exists()})
         elif u.path in ("/api/retoucher", "/api/apercu"):
             ev = q.get("event", "")
             if not plan_path(ev).exists():
@@ -833,6 +855,44 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "erreur": str(e)}, 500)
             finally:
                 PLAN_LOCK.release()
+        elif u.path == "/api/couleur":
+            ev = q.get("event", "")
+            if not plan_path(ev).exists():
+                return self._json({"ok": False, "erreur": "prépare d'abord le montage"}, 400)
+            if not PLAN_LOCK.acquire(blocking=False):
+                return self._json({"ok": False, "erreur": "patiente, modification en cours"}, 409)
+            try:
+                c = {"look": q.get("look", "club"), "force": int(q.get("force", 2)),
+                     **{k: q.get(k) == "1" for k in ("auto", "nettete", "bruit", "vignette", "lut")}}
+                r = reglages()
+                r["couleur"] = c
+                SUP.mkdir(parents=True, exist_ok=True)
+                REGLAGES.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
+                _gc("couleur", plan_path(ev), couleur_args(c))
+                self._json({"ok": True, "plan": plan_public(ev), "lut_dispo": LUT.exists()})
+            except Exception as e:  # noqa: BLE001
+                self._json({"ok": False, "erreur": str(e)}, 500)
+            finally:
+                PLAN_LOCK.release()
+        elif u.path in ("/api/lut_importer", "/api/police_importer"):
+            lut = u.path == "/api/lut_importer"
+            prompt = ("Choisis le LUT .cube (ex. DJI D-Log M vers Rec.709)" if lut
+                      else "Choisis ta police (fichier .otf ou .ttf, ex. CY Grotesk Grand Black)")
+            path = osa(f'POSIX path of (choose file with prompt "{prompt}")')
+            ok, nom = False, ""
+            if path and Path(path).is_file():
+                ext = Path(path).suffix.lower()
+                if lut and ext == ".cube":
+                    LUT.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(path, LUT)
+                    ok, nom = True, Path(path).name
+                elif not lut and ext in (".otf", ".ttf", ".ttc"):
+                    FONTS_DIR.mkdir(parents=True, exist_ok=True)
+                    for old in FONTS_DIR.iterdir():
+                        old.unlink()
+                    shutil.copy2(path, FONTS_DIR / Path(path).name)
+                    ok, nom = True, Path(path).stem
+            self._json({"ok": ok, "nom": nom})
         elif u.path == "/api/favori":
             ev = q.get("event", "")
             if not plan_path(ev).exists():
@@ -899,7 +959,9 @@ class Handler(BaseHTTPRequestHandler):
             except (ValueError, OSError) as e:
                 self._json({"ok": False, "erreur": str(e)}, 400)
         elif u.path == "/api/biblio":
-            self._json({"dossier": str(LIB), "reels": biblio(), "logo": LOGO.exists(), "reglages": reglages()})
+            pol = police_actuelle()
+            self._json({"dossier": str(LIB), "reels": biblio(), "logo": LOGO.exists(), "reglages": reglages(),
+                        "police": pol.stem if pol else ""})
         elif u.path == "/api/biblio_maj":
             f = fiche(q.get("id", ""))
             if not f:
@@ -916,10 +978,10 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"ok": True, "entree": entree(f)})
         elif u.path == "/api/reglages":
             r = reglages()
-            for k in REGLAGES_DEF:
+            for k in ("ville", "compte", "dj", "fin_texte"):
                 if k in q:
                     r[k] = q[k][:200]
-            if any(k in q for k in REGLAGES_DEF):
+            if any(k in q for k in ("ville", "compte", "dj", "fin_texte")):
                 SUP.mkdir(parents=True, exist_ok=True)
                 REGLAGES.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
             self._json(r)
@@ -958,9 +1020,17 @@ class Handler(BaseHTTPRequestHandler):
             if not f:
                 return self._json({"ok": False, "erreur": "introuvable"}, 404)
             e = json.loads(f.read_text(encoding="utf-8"))
+            fin = q.get("fin", "carton")
+            pol = police_actuelle()
             e["habillage"] = {"logo": str(LOGO) if q.get("logo") == "1" and LOGO.exists() else "",
                               "accroche": q.get("accroche", "")[:120], "ligne": q.get("ligne", "")[:80],
-                              "fin": q.get("fin") == "1", "fin_texte": q.get("fin_texte", "")[:80]}
+                              "fin": fin == "carton", "fin_texte": q.get("fin_texte", "")[:80],
+                              "fin_mode": fin, "signature": fin == "signature", "sig_mot": q.get("sig_mot", "")[:24],
+                              "sig_style": "blanc" if q.get("sig_style") == "blanc" else "video",
+                              "sig_police": str(pol) if pol else ""}
+            r = reglages()
+            r.update(fin_mode=fin, sig_mot=e["habillage"]["sig_mot"] or r["sig_mot"], sig_style=e["habillage"]["sig_style"])
+            REGLAGES.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
             f.write_text(json.dumps(e, ensure_ascii=False, indent=1), encoding="utf-8")
             threading.Thread(target=run_habiller, daemon=True, args=(f,)).start()
             self._json({"ok": True})

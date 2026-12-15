@@ -9,6 +9,7 @@ Principe d'un Reel :
 """
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 import sys
@@ -19,7 +20,7 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
-from . import beats
+from . import beats, couleur
 from .analyze import HOP
 from .probe import Clip
 from .select import Extract
@@ -182,7 +183,7 @@ FORMATS = {"9:16": {"hd": (W, H), "apercu": (APERCU_W, APERCU_H), "vignette": (1
 
 
 def _render_shot(shot: Shot, frames: int, dst: Path, fade_out: bool = False, apercu: bool = False,
-                 fmt: str = "9:16") -> None:
+                 fmt: str = "9:16", col: str = "") -> None:
     size = FORMATS.get(fmt, FORMATS["9:16"])
     if apercu:
         src = str(shot.clip.analysis_path)
@@ -192,7 +193,7 @@ def _render_shot(shot: Shot, frames: int, dst: Path, fade_out: bool = False, ape
         src = str(shot.clip.hq_path or shot.clip.analysis_path)
         vf = _crop_filter(shot.clip, shot.mode, shot.cx, *size["hd"])
         enc = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "19"]
-    vf += f",fps={FPS},setsar=1"
+    vf += col + f",fps={FPS},setsar=1"
     if fade_out:
         vf += f",fade=t=out:st={max(0, frames / FPS - 0.5):.2f}:d=0.5"
     # Ne pas dépasser la fin du rush (sinon le plan serait plus court que sa case).
@@ -680,6 +681,7 @@ def edit_plan(plan: dict, byname: Dict[str, Clip], k: int, action: str) -> dict:
     else:
         s.mode, s.cx = framing(s.clip, s.start, s.dur)
     p.update(_shot_dict(s, new.get("score", 0.0)))
+    p.pop("stats", None)  # nouvelle image : la correction couleur sera recalculée
     p["type"] = "libre"
     return plan
 
@@ -689,18 +691,21 @@ def vignettes(plan: dict, byname: Dict[str, Clip], folder: Path) -> dict:
     import hashlib
     folder.mkdir(parents=True, exist_ok=True)
     keep = set()
+    ckey = json.dumps(plan.get("couleur") or {}, sort_keys=True)
     for p in plan["plans"]:
-        key = f"{p['clip']}|{p['start']}|{p.get('mode')}|{p.get('cx')}"
+        c = byname[p["clip"]]
+        t = p["start"] + min(p["dur"], p["b"] - p["a"]) / 2
+        if "stats" not in p:
+            p["stats"] = couleur.stats(str(c.analysis_path), t)
+        key = f"{p['clip']}|{p['start']}|{p.get('mode')}|{p.get('cx')}|{ckey}"
         name = hashlib.md5(key.encode()).hexdigest()[:12] + ".jpg"
         dst = folder / name
         if not dst.exists():
-            c = byname[p["clip"]]
-            t = p["start"] + min(p["dur"], p["b"] - p["a"]) / 2
+            vf = _crop_filter(c, p.get("mode", "serre"), p.get("cx", 0.5),
+                              *FORMATS.get(plan.get("format", "9:16"), FORMATS["9:16"])["vignette"])
+            vf += couleur.filtre(plan.get("couleur"), p.get("stats"), hd=False)
             subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{t:.2f}", "-i", str(c.analysis_path),
-                            "-map", "0:v:0", "-frames:v", "1", "-vf", _crop_filter(
-                                c, p.get("mode", "serre"), p.get("cx", 0.5),
-                                *FORMATS.get(plan.get("format", "9:16"), FORMATS["9:16"])["vignette"]),
-                            "-q:v", "4", str(dst)], check=False)
+                            "-map", "0:v:0", "-frames:v", "1", "-vf", vf, "-q:v", "4", str(dst)], check=False)
         p["vignette"] = str(dst)
         keep.add(name)
     for f in folder.glob("*.jpg"):
@@ -726,7 +731,8 @@ def render_plan(plan: dict, byname: Dict[str, Clip], out: Path, apercu: bool = F
             frames = max(1, int(round(p["b"] * FPS)) - int(round(p["a"] * FPS)))
             dst = tmp / f"{k:03d}.mp4"
             _render_shot(_shot(p, byname), frames, dst, fade_out=(k == n - 1), apercu=apercu,
-                         fmt=plan.get("format", "9:16"))
+                         fmt=plan.get("format", "9:16"),
+                         col=couleur.filtre(plan.get("couleur"), p.get("stats"), hd=not apercu))
             parts.append(dst)
             if not apercu:
                 log(f"  [{k + 1}/{n}] plan rendu")

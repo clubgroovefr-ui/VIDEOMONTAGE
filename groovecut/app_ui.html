@@ -90,6 +90,20 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 <div class="leg" style="margin:8px 0">↻ changer · ✕ retirer · ★ favori (repris en priorité dans les prochains montages) · cadre = serré / large ·
 <b style="color:#4da3ff">bleu</b> = synchro au drop · <b style="color:#ff7ad9">rose</b> = ralenti</div>
 <div class="sb" id="sb"></div>
+<details class="coul" id="coul"><summary><b>Couleur</b> <span class="msg" id="cres"></span></summary>
+<div class="reg" style="margin-top:10px">
+<label>Look</label><div><span class="seg" id="clook"></span></div>
+<label>Intensité</label><div><span class="seg" id="cforce"></span> <span class="msg" id="cdesc"></span></div>
+<label>Réglages</label><div class="row">
+<label class="chk" title="Corrige l'exposition et la balance des blancs de chaque plan pour que tout le Reel ait l'air tourné pareil"><input type="checkbox" id="cauto" onchange="couleur()"> Égaliser les plans</label>
+<label class="chk"><input type="checkbox" id="cnet" onchange="couleur()"> Netteté</label>
+<label class="chk" title="Utile pour les rushs de nuit qui fourmillent. Rend le rendu HD plus long."><input type="checkbox" id="cbruit" onchange="couleur()"> Réduire le bruit (HD plus lent)</label>
+<label class="chk"><input type="checkbox" id="cvig" onchange="couleur()"> Vignettage</label></div>
+<label>D-Log M</label><div class="row"><label class="chk"><input type="checkbox" id="clut" onchange="couleur()"> Appliquer mon LUT</label>
+<button class="sec s" onclick="importerLut()">Importer un LUT…</button><span class="msg" id="clutn"></span></div>
+</div>
+<div class="msg" style="margin-top:6px">Les vignettes se mettent à jour tout de suite ; clique « Voir l'aperçu » pour juger en mouvement. Le réglage est gardé pour les prochains montages.</div>
+</details>
 <div class="row"><button class="sec" id="bap" onclick="apercu()">Voir l'aperçu</button>
 <button id="bfile" onclick="fileAct('ajouter')">+ Ajouter à la file HD</button>
 <button class="sec" id="bhd" onclick="hd()">Rendre en HD maintenant</button><span class="msg" id="pmsg"></span></div>
@@ -131,8 +145,12 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 <label class="l">Accroche (2,5 premières secondes, gros texte)</label>
 <input type="text" id="hacc" maxlength="120" placeholder="ex. POV : t'étais au …"><div class="chips" id="cacc"></div>
 <label class="l">Ligne de l'event (en bas, tout le long)</label><input type="text" id="hlig" maxlength="80">
-<label class="l"><input type="checkbox" id="hfin" checked> Carton de fin (logo + texte, 1,8 s)</label>
-<input type="text" id="hfint" maxlength="80" onchange="reg('fin_texte',this.value)">
+<label class="l">Fin de la vidéo</label><div><span class="seg" id="hfinm"></span></div>
+<div id="bcarton"><input type="text" id="hfint" maxlength="80" style="margin-top:8px" onchange="reg('fin_texte',this.value)" placeholder="Texte du carton"></div>
+<div id="bsig" style="display:none">
+<label class="l">Mot de la signature (grosses lettres animées, 2,6 s)</label><input type="text" id="hsig" maxlength="24" placeholder="GROOVE CLUB">
+<div style="margin-top:8px"><span class="seg" id="hsigst"></span></div>
+<div class="row" style="margin-top:8px"><button class="sec s" onclick="importerPolice()">Importer ma police…</button><span class="msg" id="hpol"></span></div></div>
 <div class="row" style="margin-top:12px"><button onclick="habiller()">Habiller ce Reel</button><span class="msg" id="hmsg"></span></div>
 
 <b style="display:block;margin-top:24px">Post</b>
@@ -188,7 +206,7 @@ async function preparer(autre){
   const q=new URLSearchParams({event:sel,duree:$('duree').value,style,son,variante:v,format:fmt});
   const r=await api('/api/preparer?'+q); if(!r.ok){alert(r.erreur);return} $('vhd').innerHTML='';$('vap').innerHTML='';poll();
 }
-async function chargerPlan(){if(!sel){$('plan').style.display='none';return} const r=await api('/api/plan?event='+enc(sel)); PLAN=r.plan; dessinerPlan()}
+async function chargerPlan(){if(!sel){$('plan').style.display='none';return} const r=await api('/api/plan?event='+enc(sel)); LUTOK=r.lut_dispo; PLAN=r.plan; dessinerPlan()}
 function vcls(){return PLAN&&PLAN.format==='16:9'?'vh':'vv'}
 function dessinerPlan(){
   if(!PLAN){$('plan').style.display='none';return}
@@ -206,6 +224,7 @@ function dessinerPlan(){
      (PLAN.format==='16:9'?'':`<button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button>`)+`</div>`;
     sb.appendChild(d)});
   $('mnote').innerHTML=(PLAN.favoris?`★ ${PLAN.favoris} favori(s) pour cet event · `:'')+(PLAN.deja?`${PLAN.deja} moments déjà validés sont mis de côté <a href="#" onclick="resetMoments();return false" style="color:var(--mut)">(les autoriser à nouveau)</a>`:'');
+  dessinerCouleur();
   if(!PLAN.apercu)$('vap').innerHTML='';
   else if(!$('vap').innerHTML)$('vap').innerHTML=`<div><video class=${vcls()} controls autoplay src="/api/video?p=${enc(PLAN.apercu)}&t=${Date.now()}"></video><div class=msg>Aperçu (basse déf)</div></div>`;
 }
@@ -222,6 +241,26 @@ async function apercu(){
   const r=await api('/api/apercu?event='+enc(sel)); $('bap').disabled=false;
   $('pmsg').textContent=r.ok?'':r.erreur; if(r.ok){PLAN=r.plan;$('vap').innerHTML='';dessinerPlan()}
 }
+const LOOKS=[['aucun','Aucun'],['naturel','Naturel'],['club','Club'],['neon','Néon'],['cine','Ciné chaud'],['nb','Noir & blanc']];
+const LDESC={aucun:"image d'origine",naturel:'un peu plus de contraste et de couleur',club:'punchy : contraste, couleurs vives, noirs profonds',neon:'magenta / cyan poussés, ambiance boîte',cine:'ombres bleutées, peaux chaudes, vignettage',nb:'contrasté avec du grain'};
+let COUL=null, LUTOK=false;
+function dessinerCouleur(){
+  if(!PLAN||!PLAN.couleur)return; const c=PLAN.couleur; COUL=c;
+  seg('clook',LOOKS,c.look,k=>{COUL.look=k;couleur()});
+  seg('cforce',[[1,'Léger'],[2,'Moyen'],[3,'Fort']],c.force,k=>{COUL.force=k;couleur()});
+  $('cdesc').textContent=LDESC[c.look]||'';
+  $('cauto').checked=c.auto;$('cnet').checked=c.nettete;$('cbruit').checked=c.bruit;$('cvig').checked=c.vignette;$('clut').checked=c.lut;
+  $('cres').textContent=(LOOKS.find(x=>x[0]===c.look)||['',''])[1]+(c.look!=='aucun'?' · '+['','léger','moyen','fort'][c.force]:'')+(c.lut?' · LUT':'');
+}
+async function couleur(){
+  if(!sel||!COUL)return;
+  if($('clut').checked&&!LUTOK){$('clut').checked=false;$('clutn').textContent="Importe d'abord ton LUT .cube.";return}
+  const q=new URLSearchParams({event:sel,look:COUL.look,force:COUL.force,auto:$('cauto').checked?1:0,nettete:$('cnet').checked?1:0,bruit:$('cbruit').checked?1:0,vignette:$('cvig').checked?1:0,lut:$('clut').checked?1:0});
+  $('sb').classList.add('busy');$('pmsg').textContent='Couleur…';
+  const r=await api('/api/couleur?'+q); $('sb').classList.remove('busy');
+  $('pmsg').textContent=r.ok?'':r.erreur; if(r.ok){LUTOK=r.lut_dispo;PLAN=r.plan;$('vap').innerHTML='';dessinerPlan()}
+}
+async function importerLut(){const r=await api('/api/lut_importer'); if(r.ok){LUTOK=true;$('clutn').textContent='✓ '+r.nom;$('clut').checked=true;couleur()}}
 async function hd(){const r=await api('/api/hd?event='+enc(sel)); if(!r.ok){alert(r.erreur);return} poll()}
 function ouvrir(p,rev){api('/api/ouvrir?'+new URLSearchParams({chemin:p,reveler:rev?'1':''}))}
 
@@ -286,15 +325,24 @@ async function ouvrirFiche(id){
   $('fver').textContent=e.chemin_habille?'Version habillée (l\'originale est gardée à côté).':'Version brute, pas encore habillée.';
   const h=e.habillage||{}, p=e.post||{}, s=e.statut||{};
   $('fin').checked=!!s.insta; $('ftk').checked=!!s.tiktok;
-  $('hacc').value=h.accroche||''; $('hlig').value=h.ligne||(e.event+' · '+R.ville); $('hfin').checked=h.fin!==false; $('hfint').value=h.fin_texte||R.fin_texte;
+  $('hacc').value=h.accroche||''; $('hlig').value=h.ligne||(e.event+' · '+R.ville); $('hfint').value=h.fin_texte||R.fin_texte;
+  FINM=h.fin_mode||(h.fin===false?'rien':(R.fin_mode||'carton')); SIGST=h.sig_style||R.sig_style||'video'; $('hsig').value=h.sig_mot||R.sig_mot||'';
+  dessinerFin(); const b=await api('/api/biblio'); $('hpol').textContent=b.police?'Police : '+b.police:'Police : gras du système (importe ta CY Grotesk)';
   chips('cacc',I.accroches,t=>$('hacc').value=t);
   $('pleg').value=p.legende||I.legendes[0]; $('ptag').value=p.hashtags||I.hashtags.join(' ');
   chips('cleg',I.legendes,t=>{$('pleg').value=t;maj('legende',t)});
   $('rville').value=R.ville; $('rcompte').value=R.compte; $('rdj').value=R.dj;
   $('tips').innerHTML=I.conseils.map(c=>`<div class=tip>${c.t}<span class="badge ${c.sur.startsWith('vérifié')?'v':(c.sur==='risque'?'r':'')}">${c.sur}</span><br><small>${c.src}</small></div>`).join('');
 }
+let FINM='carton', SIGST='video';
+function dessinerFin(){
+  seg('hfinm',[['rien','Rien'],['carton','Carton logo'],['signature','Signature animée']],FINM,k=>{FINM=k;dessinerFin()});
+  seg('hsigst',[['video','Vidéo dans les lettres'],['blanc','Lettres blanches']],SIGST,k=>{SIGST=k;dessinerFin()});
+  $('bcarton').style.display=FINM==='carton'?'block':'none'; $('bsig').style.display=FINM==='signature'?'block':'none';
+}
+async function importerPolice(){const r=await api('/api/police_importer'); if(r.ok)$('hpol').textContent='Police : '+r.nom}
 async function habiller(){
-  const q=new URLSearchParams({id:FID,logo:$('hlogo').checked?'1':'0',accroche:$('hacc').value,ligne:$('hlig').value,fin:$('hfin').checked?'1':'0',fin_texte:$('hfint').value});
+  const q=new URLSearchParams({id:FID,logo:$('hlogo').checked?'1':'0',accroche:$('hacc').value,ligne:$('hlig').value,fin:FINM,fin_texte:$('hfint').value,sig_mot:$('hsig').value,sig_style:SIGST});
   const r=await api('/api/habiller?'+q); if(!r.ok){alert(r.erreur);return} $('hmsg').textContent='Habillage en cours…'; poll();
 }
 async function copier(){const t=$('pleg').value+'\n\n'+$('ptag').value; maj('legende',$('pleg').value); maj('hashtags',$('ptag').value);

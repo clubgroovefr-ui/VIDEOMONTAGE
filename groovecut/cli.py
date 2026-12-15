@@ -237,6 +237,23 @@ def cmd_rendu(a):
     print(f"-> {out} ({info['plans']} plans, {time.time() - t0:.0f} s)")
 
 
+def cmd_couleur(a):
+    """Règle la colorimétrie d'un storyboard (les vignettes sont refaites avec le nouveau rendu)."""
+    from . import couleur
+    path = Path(a.plan)
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    cfg = dict(couleur.DEFAUT)
+    cfg.update(plan.get("couleur") or {})
+    cfg.update(json.loads(a.reglages))
+    if cfg.get("look") not in couleur.LOOKS:
+        cfg["look"] = "aucun"
+    if cfg.get("lut") and not Path(cfg["lut"]).exists():
+        cfg["lut"] = ""
+    plan["couleur"] = cfg
+    _save_plan(plan, path, _clips_from_plan(plan))
+    print("ok")
+
+
 def cmd_habiller(a):
     """Habille un Reel de la bibliothèque d'après les réglages enregistrés dans sa fiche .json."""
     _check_ffmpeg()
@@ -314,6 +331,11 @@ def main(argv=None):
     rd.add_argument("--apercu", action="store_true")
     rd.add_argument("--sortie")
     rd.set_defaults(func=cmd_rendu)
+
+    co = sub.add_parser("couleur", help="règle la colorimétrie d'un storyboard (look, intensité, LUT…)")
+    co.add_argument("plan")
+    co.add_argument("reglages", help='JSON, ex. {"look": "club", "force": 2, "nettete": true}')
+    co.set_defaults(func=cmd_couleur)
 
     hb = sub.add_parser("habiller", help="ajoute logo, accroche, nom de l'event et carton de fin à un Reel validé")
     hb.add_argument("fiche", help="fiche .json du Reel dans la bibliothèque")
