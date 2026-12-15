@@ -1,0 +1,117 @@
+"""Ligne de commande Groove Cut.
+
+  groovecut extraits /chemin/vers/event      -> propose les meilleurs extraits
+  groovecut premiere selection.json /chemin/vers/event -> séquence Premiere depuis ta sélection
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import sys
+import time
+from pathlib import Path
+
+from . import analyze as an
+from . import premiere, report
+from .probe import scan
+from .select import DEFAULT_WEIGHTS, Extract, pick_extracts, score_event
+
+
+def _check_ffmpeg():
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        sys.exit("ffmpeg est introuvable. Sur Mac : brew install ffmpeg")
+
+
+def _order(extracts, clips):
+    return sorted(extracts, key=lambda e: (clips[e.clip].creation_time, e.clip, e.start))
+
+
+def cmd_extraits(a):
+    _check_ffmpeg()
+    event = Path(a.event).expanduser().resolve()
+    out = Path(a.sortie).expanduser().resolve() if a.sortie else event / "groovecut"
+    weights = dict(DEFAULT_WEIGHTS)
+    for kv in a.poids or []:
+        k, _, v = kv.partition("=")
+        if k not in weights:
+            sys.exit(f"Poids inconnu : {k} (possibles : {', '.join(weights)})")
+        weights[k] = float(v)
+
+    clips = scan(event)
+    if not clips:
+        sys.exit(f"Aucun rush trouvé dans {event}")
+    total = sum(c.duration for c in clips)
+    nprox = sum(c.is_proxy for c in clips)
+    print(f"{len(clips)} rushs, {total / 60:.0f} min au total, {nprox} analysés sur proxy.")
+
+    feats = {}
+    t0 = time.time()
+    for i, c in enumerate(clips, 1):
+        print(f"  [{i}/{len(clips)}] analyse {c.analysis_path.name} ({c.duration / 60:.1f} min)…", flush=True)
+        feats[c.name] = an.analyze(c, out / "cache")
+    print(f"Analyse terminée en {time.time() - t0:.0f} s.")
+
+    scores = score_event(clips, feats, weights)
+    extracts = pick_extracts(clips, scores, n=a.n, length=a.duree, gap=a.ecart,
+                             per_clip=a.max_par_rush, weights=weights,
+                             min_score=a.score_min)
+    byname = {c.name: c for c in clips}
+    extracts = _order(extracts, byname)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "extraits.json").write_text(
+        json.dumps([e.to_dict() for e in extracts], ensure_ascii=False, indent=2), encoding="utf-8")
+    page = report.build(extracts, out, title=event.name, previews=not a.sans_apercus)
+    xml = out / "premiere_selects.xml"
+    xml.write_text(premiere.build_xml(extracts, byname, name=f"{event.name} - selects"), encoding="utf-8")
+    print(f"\n{len(extracts)} extraits proposés.")
+    sans_hq = sorted({e.clip for e in extracts if not byname[e.clip].hq_path})
+    if sans_hq:
+        print(f"  Attention : {len(sans_hq)} rush(s) sans fichier HQ trouvé, la séquence pointe vers le proxy .LRF.")
+    print(f"  Rapport à ouvrir : {page}")
+    print(f"  Séquence Premiere : {xml}  (Fichier > Importer)")
+
+
+def cmd_premiere(a):
+    event = Path(a.event).expanduser().resolve()
+    clips = {c.name: c for c in scan(event)}
+    sel = json.loads(Path(a.selection).read_text(encoding="utf-8"))
+    extracts = [Extract(clip=d["clip"], start=d["start"], end=d["end"], score=d["score"],
+                        raisons=d["raisons"], source=d["source"], hq=d["hq"]) for d in sel]
+    extracts = _order(extracts, clips)
+    out = Path(a.sortie) if a.sortie else event / "groovecut" / "premiere_selection.xml"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(premiere.build_xml(extracts, clips, name=f"{event.name} - ma selection"), encoding="utf-8")
+    print(f"Séquence Premiere : {out}")
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="groovecut", description="Propose des extraits à partir des rushs d'un event.")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    e = sub.add_parser("extraits", help="analyse un dossier d'event et propose les meilleurs extraits")
+    e.add_argument("event", help="dossier de l'event (proxys .LRF et/ou vidéos HQ, sous-dossiers acceptés)")
+    e.add_argument("-n", type=int, default=30, help="nombre d'extraits (défaut 30)")
+    e.add_argument("--duree", type=float, default=5.0, help="durée d'un extrait en secondes (défaut 5)")
+    e.add_argument("--ecart", type=float, default=10.0, help="écart minimum entre deux extraits d'un même rush (s)")
+    e.add_argument("--max-par-rush", type=int, default=6, help="extraits max par rush (défaut 6)")
+    e.add_argument("--score-min", type=float, default=0.0,
+                   help="score minimum d'un extrait (défaut 0 ; baisse-le pour en avoir plus)")
+    e.add_argument("--poids", nargs="*", metavar="SIGNAL=VALEUR",
+                   help="ex. --poids drop=2 lumiere=0.3 (signaux : " + ", ".join(DEFAULT_WEIGHTS) + ")")
+    e.add_argument("--sans-apercus", action="store_true", help="vignettes seulement, pas de mini-vidéos")
+    e.add_argument("--sortie", help="dossier de sortie (défaut : <event>/groovecut)")
+    e.set_defaults(func=cmd_extraits)
+
+    s = sub.add_parser("premiere", help="crée une séquence Premiere à partir de selection.json")
+    s.add_argument("selection")
+    s.add_argument("event")
+    s.add_argument("--sortie")
+    s.set_defaults(func=cmd_premiere)
+
+    a = p.parse_args(argv)
+    a.func(a)
+
+
+if __name__ == "__main__":
+    main()

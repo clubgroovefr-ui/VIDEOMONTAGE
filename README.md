@@ -1,21 +1,60 @@
 # Groove Cut — pipeline de montage vidéo Groove Club
 
 Outil maison pour transformer des heures de rushs d'events en Reels / TikTok et aftermovies, vite.
-Principe : tout le travail lourd se fait sur les **proxys** ; la HQ n'est touchée qu'à la finition dans **Premiere Pro**.
+Principe : tout le travail lourd se fait sur les **proxys** (.LRF de la Pocket 3) ; la HQ n'est touchée qu'à la finition dans **Premiere Pro**.
 Le repo contient le code et la configuration, **jamais les vidéos**.
 
-## Pipeline
+## Ce qui marche aujourd'hui : `groovecut extraits`
+
+Tu lui donnes le dossier d'un event, il te propose les meilleurs moments.
+
+1. Il trouve tous les rushs (sous-dossiers compris) et associe chaque proxy `.LRF` à son `.MP4` HQ (même nom).
+2. Il analyse chaque proxy, une mesure toutes les 0,25 s : mouvement (foule qui saute), jeux de lumière, couleurs, volume, **drops** (saut brutal des basses), et écarte le flou, le trop sombre et les mouvements de caméra brusques.
+3. Il garde les N meilleurs extraits de 5 s, espacés entre eux.
+4. Il produit, dans `<event>/groovecut/` :
+   - `extraits.html` : un tableau de bord avec une mini-vidéo par extrait, ses raisons (« drop », « foule / mouvement »…), une case « garder » et un bouton **Télécharger ma sélection** ;
+   - `premiere_selects.xml` : une séquence Premiere avec tous les extraits, dans l'ordre chronologique, qui pointe vers la **HQ** ;
+   - `extraits.json` : la liste brute.
+
+Aucune IA ni internet à ce stade : uniquement ffmpeg + numpy, ça tourne sur le vieux Mac.
+
+### Installation (une fois, sur Mac)
+
+```bash
+brew install ffmpeg
+cd VIDEOMONTAGE
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e .
+```
+
+### Utilisation
+
+```bash
+source .venv/bin/activate
+groovecut extraits "/Volumes/SSD/2026-08-20_nanna"            # 30 extraits de 5 s
+groovecut extraits "/Volumes/SSD/2026-08-20_nanna" -n 50 --duree 3
+groovecut extraits "/Volumes/SSD/2026-08-20_nanna" --poids drop=2 lumiere=0.3   # plus de drops, moins de lumières
+```
+
+Puis ouvre `groovecut/extraits.html`, décoche ce que tu ne veux pas, clique **Télécharger ma sélection**, et :
+
+```bash
+groovecut premiere ~/Downloads/selection.json "/Volumes/SSD/2026-08-20_nanna"
+```
+
+Dans Premiere : **Fichier > Importer** le `.xml` → une séquence prête à monter, sur la HQ.
+
+L'analyse est mise en cache : relancer avec d'autres réglages est instantané.
+
+## Pipeline complet (cible)
 
 1. **Ranger** — arborescence fixe par event (voir `config/event-structure.md`).
-2. **Inventorier** — ffprobe, appariement proxy ↔ HQ, proxys manquants générés en lot.
-3. **Analyser** — coupes (PySceneDetect), audio/BPM/drops (librosa), qualité, tags IA (Gemini sur proxys basse résolution).
-4. **Indexer** — base SQLite par event, score « moment fort ».
-5. **Chercher / sélectionner** — interface locale avec vignettes.
+2. **Inventorier** — ffprobe, appariement proxy ↔ HQ. ✅ (v0.1)
+3. **Analyser** — signaux image/son ✅ (v0.1) ; tags IA Gemini (« mains levées », « logo client ») à venir.
+4. **Indexer** — base SQLite multi-events, banque « best of ».
+5. **Chercher / sélectionner** — rapport HTML ✅ (v0.1) ; recherche texte à venir.
 6. **Pré-monter** — timeline calée sur le BPM, gabarits Reel / TikTok / aftermovie.
-7. **Exporter vers Premiere** — XML (OpenTimelineIO) sur proxys, relink HQ.
+7. **Exporter vers Premiere** — XML ✅ (v0.1).
 8. **Finir** — LUT, templates titres/logo, Auto Reframe, presets d'export.
-9. **Archiver** — banque « best of » multi-events.
 
-## Statut
-
-Phase 0 (cadrage). Voir `docs/CADRAGE.md`.
+Voir `docs/CADRAGE.md`.
