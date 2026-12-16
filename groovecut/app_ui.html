@@ -253,7 +253,7 @@ function dessinerEvents(){
     const cnt=[e.rushs+' rushs', e.photos?e.photos+' photos':'', e.panos?e.panos+' panos':''].filter(x=>x).join(' · ');
     d.innerHTML=(MODE==='recap'?`<input type=checkbox class=cb ${on?'checked':''}>`:'')+(e.groupe?`<div class=g>${e.groupe} ›</div>`:'')+`<div class=n>${e.nom}</div>
       <div class=m>${fdate(e.date)}${e.date?' · ':''}${cnt}</div>
-      <div class=b>${e.analyse?'<span class=ok>✓ analysé</span>':'<span>à analyser</span>'}${e.reels?`<span>${e.reels} Reel(s)</span>`:''}${e.sans_proxy?`<span class=w title="Pas de proxy .LRF : l'analyse lit les gros fichiers, c'est lent">⚠ ${e.sans_proxy} sans proxy</span>`:''}
+      <div class=b>${e.analyse?'<span class=ok>✓ analysé</span>':'<span>à analyser</span>'}${e.reels?`<span>${e.reels} Reel(s)</span>`:''}${e.synchro!=null?`<span class=${e.synchro>=0.5?'ok':'w'} title="Caméras calées entre elles par le son">🎥 multicam · synchro ${e.synchro>=0.5?'✓':'incertaine'}</span>`:''}${e.sans_proxy?`<span class=w title="Pas de proxy .LRF : l'analyse lit les gros fichiers, c'est lent">⚠ ${e.sans_proxy} sans proxy</span>`:''}
       <a onclick="event.stopPropagation();typer('${enc(e.chemin)}','${e.type==='cache'?'event':'cache'}')">${e.type==='cache'?'Afficher':'Masquer'}</a>${e.type==='cache'?'':`<a style="margin-left:8px" onclick="event.stopPropagation();typer('${enc(e.chemin)}','${e.type==='perso'?'event':'perso'}')">${e.type==='perso'?'→ Events':'→ Perso'}</a>`}</div>`;
     d.onclick=()=>{
       if(MODE==='recap'){RSEL.has(e.chemin)?RSEL.delete(e.chemin):RSEL.add(e.chemin);dessinerEvents();return}
@@ -308,12 +308,12 @@ function dessinerPlan(){
     if(T.length){if(k===0||ti(PLAN.plans[k-1])!==ti(p)){const m=document.createElement('div');m.className='part';m.textContent=(T[ti(p)]||{}).texte||'';sb.appendChild(m)}}
     else if(PLAN.parties>1&&(k===0||PLAN.plans[k-1].partie!==p.partie)){const m=document.createElement('div');m.className='part';m.textContent='Partie '+(p.partie+1);sb.appendChild(m)}
     const d=document.createElement('div');d.className='case '+p.type+(p.favori?' fav':'');
-    const lab=p.type==='sync'?'drop':(p.type==='ralenti'?'ralenti':(p.mode==='plein'?'':p.mode));
+    const lab=(PLAN.multicam.length&&p.cam?p.cam+' · ':'')+(p.type==='sync'?'drop':(p.type==='ralenti'?'ralenti':(p.mode==='plein'?'':p.mode)));
     d.innerHTML=`<img src="/api/image?p=${enc(p.vignette)}"><div class=t>${k+1}. ${(p.b-p.a).toFixed(1)} s</div><div>${lab}&nbsp;</div>
      <div class=bt><button title="Changer" onclick="retoucher(${k},'changer')">↻</button><button title="Retirer" onclick="retoucher(${k},'retirer')">✕</button>`+
      `<button title="Favori" class="${p.favori?'st':''}" onclick="favori(${k})">${p.favori?'★':'☆'}</button>`+
      (PLAN.format==='16:9'?'':`<button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button>`)+`</div>`+
-     `<button class="rb" onclick="ouvrirRp(${k})">⇄ Remplacer</button>`;
+     `<button class="rb" onclick="ouvrirRp(${k})">⇄ Remplacer</button>`+(PLAN.multicam.length?`<button class="rb" title="Le même instant, vu par l'autre caméra" onclick="retoucher(${k},'angle')">🎥 Autre angle</button>`:'');
     d.querySelector('img').onclick=()=>ouvrirRp(k); if(RPK===k)d.classList.add('on');
     sb.appendChild(d)});
   $('mnote').innerHTML=(PLAN.favoris?`★ ${PLAN.favoris} favori(s) pour cet event · `:'')+(PLAN.deja?`${PLAN.deja} moments déjà validés sont mis de côté <a href="#" onclick="resetMoments();return false" style="color:var(--mut)">(les autoriser à nouveau)</a>`:'');
@@ -521,7 +521,8 @@ async function chargerCartes(){
    <div class="reg" style="margin-top:12px">
    <label>Ranger dans</label><select id="idest" onchange="dessinerImport()">${d.map(x=>`<option value="${x.chemin}" ${def&&x.chemin===def.chemin?'selected':''}>${x.nom}${x.rangement?' (tes events)':''} · ${go(x.libre)} libres</option>`).join('')}</select>
    <label>Event</label><div><span class=seg id="imode"></span></div>
-   <label id="inl"></label><div id="inbox"></div></div>
+   <label id="inl"></label><div id="inbox"></div>
+   <label>Multicam</label><div class=row><label class=chk><input type=checkbox id="imc" onchange="dessinerImport()"> Plusieurs caméras sur cet event : ranger cette carte dans</label><select id="icam" style="width:150px"></select></div></div>
    <div class=row style="margin-top:12px"><button onclick="importer()">Importer${c.taille>2e9?' ('+go(c.taille)+')':''}</button>
    <label class=chk><input type=checkbox id="ian" checked> puis analyser (seulement les nouveaux rushs) et préparer un premier storyboard</label>
    <button class="sec s" onclick="ejecter('${c.chemin}')">Éjecter</button></div>
@@ -531,6 +532,14 @@ async function chargerCartes(){
 let IEVS=[], IMODE='nouveau', IMEME=null;
 function dessinerImport(){
   const c=CARTES[0], dest=$('idest').value, evs=IEVS.filter(e=>e.chemin.startsWith(dest+'/'));
+  const camsOf=()=>{if(IMODE!=='ajout'||!$('icible'))return [];const e=evs.find(x=>x.chemin===$('icible').value);return e?e.cams||[]:[]};
+  setTimeout(()=>{const used=camsOf(), opts=['CAM A','CAM B','CAM C','CAM D','Insta360'];
+    const e=IMODE==='ajout'&&$('icible')?evs.find(x=>x.chemin===$('icible').value):null;
+    const def=opts.find(o=>!used.includes(o)&&!(o==='CAM A'&&e&&e.rushs&&!used.length))||'CAM B';
+    if(!$('icam').dataset.touche){$('icam').innerHTML=opts.map(o=>`<option ${o===def?'selected':''}>${o}${used.includes(o)?' (déjà là)':''}</option>`).join('')}
+    $('icam').disabled=!$('imc').checked;
+    $('icam').onchange=()=>{$('icam').dataset.touche='1'};
+    if($('icible'))$('icible').onchange=()=>{$('icam').dataset.touche='';dessinerImport()}},0);
   if(IMODE==='ajout'&&!evs.length)IMODE='nouveau';
   seg('imode',[['nouveau','Nouvel event'],['ajout','Ajouter à un event existant']],IMODE,m=>{IMODE=m;dessinerImport()});
   if(IMODE==='nouveau'){$('inl').textContent="Nom de l'event";
@@ -544,6 +553,7 @@ function dessinerImport(){
 async function importer(){
   const c=CARTES[0]; const p={carte:c.chemin,dest:$('idest').value,analyser:$('ian').checked?'1':'0'};
   if(IMODE==='ajout')p.cible=$('icible').value; else p.nom=$('inom').value;
+  if($('imc').checked)p.cam=$('icam').value.replace(/ \(déjà là\)$/,'');
   const r=await api('/api/importer?'+new URLSearchParams(p)); if(!r.ok){alert(r.erreur);return}
   IMPORTING=true; $('carte').innerHTML='<b>Import en cours…</b> <span class=msg>la progression s\'affiche en haut.</span>'; poll();
 }

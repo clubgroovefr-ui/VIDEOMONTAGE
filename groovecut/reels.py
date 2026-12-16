@@ -515,10 +515,51 @@ def _recap_plans(groupes, sections, all_slots, cands, favoris, utilises, scores,
     return used, reserve, assign, titres
 
 
+def _multicam_drop(out: list, byname: dict, angles: Dict[str, float], cadrer, log) -> list:
+    """Au drop (image synchro), on garde le vrai son et on alterne les caméras tous les 2 temps."""
+    from . import multicam
+    res, n_alt = [], 0
+    for d in out:
+        tps = d.get("temps") or [0.0]
+        if d["type"] != "sync" or d["clip"] not in angles or len(tps) < 3:
+            res.append(d)
+            continue
+        bornes = [t for t in tps[::2] if t < (d["b"] - d["a"]) - 0.2]
+        bornes = (bornes if bornes and bornes[0] < 1e-6 else [0.0] + bornes) + [d["b"] - d["a"]]
+        pieces = []
+        for j in range(len(bornes) - 1):
+            o, L = bornes[j], bornes[j + 1] - bornes[j]
+            clip, st = d["clip"], d["start"] + o
+            if j % 2 == 1:
+                alt = multicam.autre_angle(d["clip"], st, L, byname, angles)
+                if alt:
+                    clip, st = alt
+            if pieces and pieces[-1]["clip"] == clip and abs(pieces[-1]["start"] + pieces[-1]["dur"] - st) < 0.05:
+                pieces[-1]["dur"] = round(pieces[-1]["dur"] + L, 3)
+                pieces[-1]["b"] = round(d["a"] + o + L, 3)
+                continue
+            sh = Shot(byname[clip], st, L)
+            if clip == d["clip"]:
+                sh.mode, sh.cx = d.get("mode", "serre"), d.get("cx", 0.5)
+            else:
+                cadrer(sh)
+            x = dict(d)
+            x.update(_shot_dict(sh, d.get("score", 0.0)))
+            x.update(a=round(d["a"] + o, 3), b=round(d["a"] + o + L, 3),
+                     temps=[round(t - o, 3) for t in tps if o - 1e-6 <= t < o + L - 1e-6] or [0.0])
+            pieces.append(x)
+        n_alt += sum(1 for x in pieces if x["clip"] != d["clip"])
+        res += pieces
+    if n_alt:
+        log(f"  Multicam : {n_alt} changement(s) d'angle au drop, toujours synchro avec le son.")
+    return res
+
+
 def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float = 20.0, style: str = "A",
               variante: int = 0, son=None, son_debut: Optional[float] = None, log=print,
               fmt: str = "9:16", favoris: Optional[list] = None, utilises: Optional[list] = None,
-              bannis: Optional[list] = None, groupes: Optional[list] = None) -> dict:
+              bannis: Optional[list] = None, groupes: Optional[list] = None,
+              angles: Optional[Dict[str, float]] = None) -> dict:
     """Prépare un Reel sans le rendre : musique, cases, plan choisi pour chaque case, plans de réserve.
 
     Format court (<= 30 s) : un passage, un drop. Format long : plusieurs parties dans l'ordre de la soirée,
@@ -675,9 +716,15 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
                 pool.append((99.0, Shot(byname[f["clip"]], float(f["start"]), step)))
         if pool:
             log(f"  {len(pool)} moment(s) favori(s) utilisé(s) en priorité.")
+        vus = []  # multicam : instants réels déjà pris (le même moment vu par une autre cam = doublon)
         for e in cands:  # format long : un extrait assez long donne deux plans différents
             if favoris and _chevauche(e.clip, e.start, e.end, favoris, marge=0.0):
                 continue  # déjà pris comme favori
+            if angles and e.clip in angles:
+                ta, tb = angles[e.clip] + e.start, angles[e.clip] + e.end
+                if any(not (tb < a - 1.0 or ta > b + 1.0) for a, b in vus):
+                    continue
+                vus.append((ta, tb))
             k = 2 if (total > LONG and e.end - e.start >= 2.5 * step) else 1
             for j in range(k):
                 a = e.start + j * (e.end - e.start) / k
@@ -736,6 +783,8 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
             d = _shot_dict(sh, sc_)
         d.update(a=round(a, 3), b=round(b, 3), type=t, partie=i, temps=s["temps"], energie=round(s["energie"], 3))
         out.append(d)
+    if angles:
+        out = _multicam_drop(out, byname, angles, cadrer, log)
     first = sections[0]
     return {
         "version": 2, "format": fmt, "style": style, "nom": nom, "label": label, "bps": bps, "duree": total, "variante": variante,
@@ -754,6 +803,21 @@ def edit_plan(plan: dict, byname: Dict[str, Clip], k: int, action: str) -> dict:
     if action == "cadrage":
         if p.get("mode") != "plein":
             p["mode"] = "large" if p.get("mode") == "serre" else "serre"
+        return plan
+    if action == "angle":
+        from . import multicam
+        t0 = (plan.get("multicam") or {}).get("t0") or {}
+        d = float(p["b"] - p["a"]) if p["type"] != "ralenti" else float(p["dur"])
+        alt = multicam.autre_angle(p["clip"], float(p["start"]), d, byname, t0)
+        if not alt:
+            raise SystemExit("Pas d'autre caméra qui filmait à cet instant.")
+        s = Shot(byname[alt[0]], alt[1], max(d, float(p["dur"])))
+        if plan.get("format") == "16:9":
+            s.mode, s.cx = "plein", 0.5
+        else:
+            s.mode, s.cx = framing(s.clip, s.start, s.dur)
+        p.update(_shot_dict(s, p.get("score", 0.0)))
+        p.pop("stats", None)  # même instant, autre caméra : le type (synchro, libre) ne change pas
         return plan
     if action not in ("changer", "retirer"):
         raise ValueError(action)

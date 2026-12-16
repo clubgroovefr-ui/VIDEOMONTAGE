@@ -93,6 +93,13 @@ L'analyse est mise en cache : relancer avec d'autres réglages est instantané.
 - L'app lit un dossier général (ex. `VIDEO CAM`) : chaque sous-dossier avec des vidéos est un event ; les sous-dossiers caméra (Pocket3_A, Insta360, 01_Rushes, HQ, PROXY…) sont fusionnés avec leur event ; les autres sous-dossiers (ex. `NANNA/COM`) sont des sous-events ; les dossiers de projet (exports, Premiere, audio…) sont ignorés (`groovecut/rangement.py`).
 - `groovecut recap <dossier> --events E1 E2 … [--son …] [--duree 60]` : un bloc de plans par event, dans l'ordre de l'année, ★ en priorité ; sans morceau, chaque event garde son propre drop. Le plan garde `titres` (nom + mois de chaque event) pour l'habillage.
 
+## Multicam (v0.17)
+
+- À l'import, coche « Multicam » : la carte est rangée dans un sous-dossier de l'event (CAM A, CAM B, Insta360…). Les rushs déjà à la racine de l'event comptent comme la caméra « Principale ».
+- Après l'analyse, les caméras sont synchronisées sur le son (corrélation des attaques) : `groovecut/multicam.json`, avec un indice de confiance par caméra (badge 🎥 sur la carte de l'event).
+- Au drop, le vrai son de l'event est gardé et l'angle change tous les 2 temps ; ailleurs, un même instant n'est jamais pris deux fois par deux caméras.
+- « 🎥 Autre angle » sur chaque plan : le même instant, vu par la caméra suivante. CLI : `groovecut multicam EVENT`.
+
 ## Pipeline complet (cible)
 
 1. **Ranger** — arborescence fixe par event (voir `config/event-structure.md`).

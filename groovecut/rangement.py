@@ -9,6 +9,7 @@ Règles :
 """
 from __future__ import annotations
 
+import json
 import re
 from datetime import datetime
 from pathlib import Path
@@ -122,10 +123,25 @@ def resume(folder: Path) -> dict:
     stems = {}
     for p in fichiers_event(folder):
         if p.suffix.lower() in VIDEO:
-            stems.setdefault(p.stem, set()).add(p.suffix.lower())
+            stems.setdefault((str(p.parent), p.stem), set()).add(p.suffix.lower())  # même nom dans 2 cams = 2 rushs
     sans_proxy = sum(1 for s in stems.values() if ".lrf" not in s)
+    cams = set()
+    for d in dossiers_event(folder)[1:]:
+        try:
+            if any(p.suffix.lower() in VIDEO for p in d.iterdir() if p.is_file()):
+                cams.add(d.name)
+        except OSError:
+            pass
+    cams = sorted(cams)
+    mc = {}
+    try:
+        mc = json.loads((gc / "multicam.json").read_text(encoding="utf-8")) if (gc / "multicam.json").exists() else {}
+    except (OSError, ValueError):
+        mc = {}
     return {"rushs": len(stems), "photos": n_ph, "panos": panos, "taille": taille, "date": date,
-            "annee": date[:4], "sans_proxy": sans_proxy,
+            "annee": date[:4], "sans_proxy": sans_proxy, "cams": cams,
+            "synchro": min([v for k, v in (mc.get("confiance") or {}).items() if k != mc.get("ref")] or [None], key=lambda v: v or 0)
+            if mc.get("ref") else None,
             "analyse": (gc / "extraits.json").exists(),
             "reels": len(list((gc / "reels").glob("*.mp4"))) if (gc / "reels").exists() else 0}
 

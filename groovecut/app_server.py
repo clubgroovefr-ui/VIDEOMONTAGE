@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.16.2"
+VERSION = "0.17.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -688,9 +688,11 @@ def plan_public(event: str):
             "reserve": len(p["reserve"]), "parties": len(p.get("sections") or [1]),
             "apercu": str(ap) if ap.exists() and ap.stat().st_mtime >= f.stat().st_mtime else "",
             "plans": [{"type": x["type"], "a": x["a"], "b": x["b"], "mode": x.get("mode"),
-                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "clip": x["clip"], "partie": x.get("partie", 0), "favori": est(favs, x)} for x in p["plans"]],
+                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "clip": x["clip"],
+                       "cam": ((p.get("clips") or {}).get(x["clip"]) or {}).get("camera") or ("Principale" if p.get("multicam") else ""), "partie": x.get("partie", 0), "favori": est(favs, x)} for x in p["plans"]],
             "format": p.get("format", "9:16"), "favoris": len(favs), "deja": len(deja),
             "titres": p.get("titres") or [], "recap": [r["nom"] for r in p.get("recap") or []],
+            "multicam": (p.get("multicam") or {}).get("cameras") or [],
             "couleur": dict(COULEUR_DEF, **{k: v for k, v in (p.get("couleur") or {}).items() if k != "lut"},
                             lut=bool((p.get("couleur") or {}).get("lut")))}
 
@@ -837,7 +839,7 @@ def destinations(exclure: str = "") -> list:
     return out
 
 
-def run_import(carte: str, dest: str, nom: str, analyser: bool, ajout: bool = False) -> None:
+def run_import(carte: str, dest: str, nom: str, analyser: bool, ajout: bool = False, cam: str = "") -> None:
     """Copie les rushs (vidéo HQ, proxy .LRF, son .AAC des ralentis) à plat dans <dest>/<nom>.
 
     Rien n'est effacé de la carte. Un fichier déjà présent (même nom, même taille) n'est pas recopié.
@@ -850,14 +852,16 @@ def run_import(carte: str, dest: str, nom: str, analyser: bool, ajout: bool = Fa
             raise RuntimeError("aucun rush trouvé sur la carte")
         ev = Path(dest) / nom
         ev.mkdir(parents=True, exist_ok=True)
+        dossier = ev / cam if cam else ev  # multicam : chaque carte dans son dossier caméra
+        dossier.mkdir(parents=True, exist_ok=True)
         todo, deja = [], 0
         for f in files:
-            t = ev / f.name
+            t = dossier / f.name
             if t.exists() and t.stat().st_size == f.stat().st_size:
                 deja += 1
                 continue
             if t.exists():  # même nom, autre fichier (2e caméra) : on garde les deux
-                t = ev / f"{f.stem}_cam2{f.suffix}"
+                t = dossier / f"{f.stem}_cam2{f.suffix}"
                 if t.exists() and t.stat().st_size == f.stat().st_size:
                     deja += 1
                     continue
@@ -1158,7 +1162,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 if u.path == "/api/retoucher":
                     act = q.get("action", "")
-                    if act not in ("changer", "retirer", "cadrage"):
+                    if act not in ("changer", "retirer", "cadrage", "angle"):
                         return self._json({"ok": False, "erreur": "action inconnue"}, 400)
                     _gc("retoucher", plan_path(ev), int(q.get("case", 0)), act)
                 else:
@@ -1284,7 +1288,7 @@ class Handler(BaseHTTPRequestHandler):
             if cs:  # events existants de chaque destination (pour « ajouter à un event »)
                 for e in find_events():
                     evs.append({"chemin": e["chemin"], "nom": (e["groupe"] + " › " if e["groupe"] else "") + e["nom"],
-                                "date": e["date"], "rushs": e["rushs"]})
+                                "date": e["date"], "rushs": e["rushs"], "cams": e.get("cams", [])})
             self._json({"cartes": cs, "destinations": ds, "defaut": defaut, "events": evs})
         elif u.path == "/api/importer":
             if STATE["etape"] in ("travail", "installation") or QUEUE["marche"]:
@@ -1301,8 +1305,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "erreur": "carte ou nom d'event manquant"}, 400)
             if not dest:
                 return self._json({"ok": False, "erreur": "choisis où ranger les rushs"}, 400)
+            cam = re.sub(r"[^\w \-]+", "", q.get("cam", "")).strip()[:20]
             threading.Thread(target=run_import, daemon=True, args=(carte, dest, nom, q.get("analyser") == "1",
-                                                                   bool(cible))).start()
+                                                                   bool(cible), cam)).start()
             self._json({"ok": True})
         elif u.path == "/api/ejecter":
             c = q.get("carte", "")

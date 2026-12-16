@@ -75,6 +75,16 @@ def _fill_from_probe(clip: Clip, info: dict) -> None:
             clip.audio_channels = int(s.get("channels", 0))
 
 
+_NON_CAM = {"hq", "proxy", "proxies", "proxys", "lrf", "dcim"}
+
+
+def _cam_dir(d: Path) -> Path:
+    """Dossier « caméra » d'un fichier : on remonte au-dessus de HQ / PROXY / DCIM / DJI_001."""
+    while d.name.lower() in _NON_CAM or d.name.upper().startswith(("DJI_0", "100MEDIA")):
+        d = d.parent
+    return d
+
+
 def is_disk_root(folder: Path) -> bool:
     """Racine d'un disque (ex. /Volumes/DD ESCU) : on ne descend pas dans les sous-dossiers (autres events)."""
     folder = Path(folder)
@@ -110,15 +120,22 @@ def scan(folder: Path, skipped: Optional[list] = None) -> List[Clip]:
         except OSError:
             continue
         ext = p.suffix.lower()
+        key = (p.stem, _cam_dir(p.parent))  # multicam : même nom dans CAM A et CAM B = deux rushs
         if ext in PROXY_EXTS:
-            proxies[p.stem] = p
+            proxies[key] = p
         elif ext in VIDEO_EXTS:
-            hqs[p.stem] = p
+            hqs[key] = p
 
     clips: List[Clip] = []
-    for stem in sorted(set(proxies) | set(hqs)):
-        proxy, hq = proxies.get(stem), hqs.get(stem)
-        clip = Clip(name=stem, analysis_path=proxy or hq, hq_path=hq)
+    keys = sorted(set(proxies) | set(hqs), key=lambda k: (k[0], str(k[1])))
+    n_stem = {}
+    for k in keys:
+        n_stem[k[0]] = n_stem.get(k[0], 0) + 1
+    for key in keys:
+        stem = key[0]
+        proxy, hq = proxies.get(key), hqs.get(key)
+        name = stem if n_stem[stem] == 1 else f"{stem}_{key[1].name.replace(' ', '')}"
+        clip = Clip(name=name, analysis_path=proxy or hq, hq_path=hq)
         try:
             _fill_from_probe(clip, ffprobe(clip.analysis_path))
         except (subprocess.CalledProcessError, ValueError, OSError):
@@ -158,8 +175,8 @@ def scan(folder: Path, skipped: Optional[list] = None) -> List[Clip]:
                     if adur > 0 and clip.duration / adur > 1.5:
                         clip.extra["ralenti"] = round(clip.duration / adur, 1)
                     break
-        # Caméra = nom du sous-dossier direct (CAM-A, POCKET-1...) sinon vide.
-        rel = clip.analysis_path.relative_to(folder)
-        clip.camera = rel.parts[-2] if len(rel.parts) > 1 else ""
+        # Caméra = dossier caméra (CAM A, Pocket3_A, Insta360…) sinon vide.
+        cd = _cam_dir(clip.analysis_path.parent)
+        clip.camera = cd.name if cd != folder and folder in cd.parents else ""
         clips.append(clip)
     return clips

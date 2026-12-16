@@ -87,12 +87,37 @@ def cmd_extraits(a):
     page = report.build(extracts, out, title=event.name, previews=not a.sans_apercus)
     xml = out / "premiere_selects.xml"
     xml.write_text(premiere.build_xml(extracts, byname, name=f"{event.name} - selects"), encoding="utf-8")
+    _synchro(clips, out)
     print(f"\n{len(extracts)} extraits proposés.")
     sans_hq = sorted({e.clip for e in extracts if not byname[e.clip].hq_path})
     if sans_hq:
         print(f"  Attention : {len(sans_hq)} rush(s) sans fichier HQ trouvé, la séquence pointe vers le proxy .LRF.")
     print(f"  Rapport à ouvrir : {page}")
     print(f"  Séquence Premiere : {xml}  (Fichier > Importer)")
+
+
+def _synchro(clips, gc: Path) -> dict:
+    """Multicam : cale les caméras entre elles par le son (refait seulement si les rushs ont changé)."""
+    from . import multicam
+    if not multicam.cameras(clips):
+        return {}
+    sig = sorted(f"{c.name}:{c.camera}:{round(c.duration, 1)}" for c in clips)
+    old = multicam.lire(gc)
+    if old.get("sig") == sig:
+        return old
+    print("Multicam : synchro des caméras par le son…", flush=True)
+    mc = multicam.synchroniser(clips)
+    mc["sig"] = sig
+    gc.mkdir(parents=True, exist_ok=True)
+    (gc / "multicam.json").write_text(json.dumps(mc, ensure_ascii=False, indent=1), encoding="utf-8")
+    return mc
+
+
+def cmd_multicam(a):
+    event = Path(a.event).expanduser().resolve()
+    clips = _scan(event)
+    mc = _synchro(clips, event / "groovecut")
+    print(json.dumps({k: v for k, v in mc.items() if k != "sig"}, ensure_ascii=False) if mc else "Une seule caméra.")
 
 
 def cmd_premiere(a):
@@ -195,9 +220,15 @@ def cmd_plan(a):
             return json.loads((gc / name).read_text(encoding="utf-8")) if (gc / name).exists() else []
         except ValueError:
             return []
+    from . import multicam
+    mc = _synchro(clips, gc)
+    t0 = multicam.chronologie(clips, mc) if mc.get("ref") else {}
     plan = reels.plan_reel(clips, scores, extracts, total=a.duree, style=a.style, variante=a.variante,
                            son=a.son, son_debut=a.son_debut, fmt=a.format,
-                           favoris=lire("favoris.json"), utilises=lire("utilises.json"), bannis=lire("bannis.json"))
+                           favoris=lire("favoris.json"), utilises=lire("utilises.json"), bannis=lire("bannis.json"),
+                           angles=t0 or None)
+    if t0:
+        plan["multicam"] = {"t0": t0, "cameras": mc.get("cameras", []), "confiance": mc.get("confiance", {})}
     byname = {c.name: c for c in clips}
     plan["clips"] = {c.name: _clip_to_dict(c) for c in clips}  # tous : pour remplacer un plan par n'importe quel rush
     remplacer.ecrire_index(gc, plan["clips"], scores, extracts)
@@ -434,7 +465,7 @@ def main(argv=None):
     rt = sub.add_parser("retoucher", help="modifie une case du storyboard")
     rt.add_argument("plan")
     rt.add_argument("case", type=int)
-    rt.add_argument("action", choices=["changer", "retirer", "cadrage"])
+    rt.add_argument("action", choices=["changer", "retirer", "cadrage", "angle"])
     rt.set_defaults(func=cmd_retoucher)
 
     rd = sub.add_parser("rendu", help="rend un storyboard : --apercu (rapide) ou HD")
@@ -453,6 +484,10 @@ def main(argv=None):
     rc.add_argument("--son", nargs="*")
     rc.add_argument("--son-debut", type=float, default=None)
     rc.set_defaults(func=cmd_recap)
+
+    mu = sub.add_parser("multicam", help="cale les caméras d'un event entre elles grâce au son")
+    mu.add_argument("event")
+    mu.set_defaults(func=cmd_multicam)
 
     ca = sub.add_parser("candidats", help="extraits de remplacement pour une case, classés par compatibilité")
     ca.add_argument("plan")
