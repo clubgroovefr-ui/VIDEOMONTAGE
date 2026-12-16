@@ -81,6 +81,13 @@ Pour n'exporter que ta sélection : `groovecut capcut <event> --selection select
 
 L'analyse est mise en cache : relancer avec d'autres réglages est instantané.
 
+## Remplacer un plan et trier les moments (v0.15)
+
+- `groovecut tri <event>` : les meilleurs moments de l'event (`tri.json`) à marquer ★ (favoris.json) ou ✕ (bannis.json, jamais proposés).
+- `groovecut candidats <plan.json> <case>` : extraits de remplacement classés par compatibilité entre l'énergie de la musique dans la case et l'intensité de l'image.
+- `groovecut bande <plan.json> <rush>` : une image par seconde d'un rush (images clés du proxy) avec l'intensité seconde par seconde.
+- `groovecut remplacer <plan.json> <case> <rush> <t> [--exact]` : met ce moment dans la case ; la durée reste celle de la case (donc en rythme), la fenêtre est cherchée à ±1,5 s pour coller à l'énergie, puis le geste est calé sur les temps.
+
 ## Pipeline complet (cible)
 
 1. **Ranger** — arborescence fixe par event (voir `config/event-structure.md`).

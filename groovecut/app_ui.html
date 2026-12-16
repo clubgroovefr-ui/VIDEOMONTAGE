@@ -36,6 +36,19 @@ select{background:var(--c2);color:var(--txt);border:0;border-radius:8px;padding:
 .case .bt{display:flex;gap:3px;justify-content:center;margin-top:4px}
 .case .bt button{padding:4px 6px;font-size:11px;border-radius:6px;background:var(--c2);color:var(--txt);font-weight:600}
 .case .bt button.st{color:var(--acc)}
+.case .rb{display:block;width:100%;margin-top:4px;padding:5px 0;font-size:11px;border-radius:6px;background:#333;color:var(--txt);font-weight:700}
+.case.on img{border-color:var(--acc)!important}.case img{cursor:pointer}
+.strip{aspect-ratio:16/9;width:100%;border-radius:8px;background-size:400% 100%;background-position:33.33% 0;background-color:#000;background-repeat:no-repeat}
+.strip:hover,.mo.on .strip{animation:st 1.4s steps(4) infinite}@keyframes st{from{background-position:0 0}to{background-position:133.33% 0}}
+.cands{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin-top:10px}
+.mo{background:var(--c2);border-radius:10px;padding:7px;font-size:12px;color:var(--mut);cursor:pointer;border:2px solid transparent}
+.mo:hover{border-color:#555}.mo b{color:var(--txt)}.mo .cp{float:right;font-weight:700;color:var(--acc)}
+.mo.fav{border-color:var(--acc)}.mo.ban{opacity:.35}.mo .bt{display:flex;gap:6px;margin-top:6px}.mo .bt button{flex:1;padding:6px;font-size:12px;background:#333;color:var(--txt)}
+.mo .bt button.on{background:var(--acc);color:#000}
+.bd{display:flex;gap:3px;overflow-x:auto;padding:8px 0 6px}.bd .fr{flex:0 0 auto;width:104px;cursor:pointer;position:relative}
+.bd .fr img{width:104px;height:58px;object-fit:cover;border-radius:4px;display:block;border:2px solid transparent}.bd .fr:hover img{border-color:var(--acc)}
+.bd .fr i{display:block;height:5px;border-radius:3px;margin-top:3px}.bd .fr small{font-size:10px;color:var(--mut)}
+.bd .fr.plan img{border-color:#4da3ff}.bd .fr.deja{opacity:.45}.bd .fr.mom small{color:var(--acc)}
 .part{flex:0 0 auto;width:26px;display:flex;align-items:center;justify-content:center;color:var(--acc);font-weight:700;font-size:11px;writing-mode:vertical-rl}
 .leg{font-size:12px;color:var(--mut)}.leg b{font-weight:600}
 .busy{opacity:.5;pointer-events:none}
@@ -82,7 +95,15 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 <label>Style</label><div><span class="seg" id="sstyle"></span> <span class="msg" id="stnote"></span></div>
 <label>Son</label><div class="row"><select id="son" style="max-width:340px"></select><button class="sec s" onclick="ajouterSon()">Ajouter des sons…</button><button class="sec s" onclick="api('/api/ouvrir_sons')">Dossier des sons</button></div>
 </div>
-<div class="row" style="margin-top:14px"><button id="go" onclick="preparer(0)" disabled>Préparer le montage</button><span class="msg">Rien n'est rendu : tu vois d'abord le storyboard.</span></div>
+<div class="row" style="margin-top:14px"><button id="go" onclick="preparer(0)" disabled>Préparer le montage</button>
+<button class="sec" id="btri" onclick="ouvrirTri()" disabled>Trier les moments ★ / ✕</button><span class="msg">Rien n'est rendu : tu vois d'abord le storyboard.</span></div>
+
+<div id="tri" class="panel" style="display:none">
+<div class="row" style="justify-content:space-between"><div><b>Tri des moments</b> <span class="msg" id="trinfo"></span></div>
+<div class="row"><button class="sec s" onclick="lancerTri()">Actualiser</button><button class="sec s" onclick="$('tri').style.display='none'">Fermer</button></div></div>
+<div class="msg" style="margin-top:6px">Survole pour voir le moment bouger. <b style="color:var(--acc)">★</b> = repris en priorité dans tes montages · ✕ = jamais proposé. Ensuite, « Préparer le montage » part de ta sélection.</div>
+<div class="cands" id="trig"></div>
+</div>
 
 <div id="plan" class="panel" style="display:none">
 <div class="row" style="justify-content:space-between"><div><b id="ptitre"></b> <span class="msg" id="pinfo"></span></div>
@@ -90,6 +111,17 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 <div class="leg" style="margin:8px 0">↻ changer · ✕ retirer · ★ favori (repris en priorité dans les prochains montages) · cadre = serré / large ·
 <b style="color:#4da3ff">bleu</b> = synchro au drop · <b style="color:#ff7ad9">rose</b> = ralenti</div>
 <div class="sb" id="sb"></div>
+<div id="rp" class="panel" style="display:none;background:#151515;border:1px solid #333;margin:4px 0 12px">
+<div class="row" style="justify-content:space-between"><div><b id="rptitre"></b> <span class="msg" id="rpinfo"></span></div>
+<div class="row"><span class="seg" id="rpmode"></span><button class="sec s" onclick="fermerRp()">Fermer</button></div></div>
+<div id="rpsug"><div class="cands" id="rpc"></div></div>
+<div id="rpbr" style="display:none">
+<div class="row" style="margin-top:10px"><select id="rprush" onchange="chargerBande()" style="max-width:340px"></select>
+<label class="chk"><input type="checkbox" id="rpexact"> Exactement la seconde cliquée</label></div>
+<div class="leg" style="margin-top:6px">Barre sous l'image : <b style="color:var(--acc)">jaune</b> = ça bouge / ça flashe, sombre = calme · <b style="color:#4da3ff">bleu</b> = déjà dans ce Reel · grisé = déjà posté. Clique sur le moment que tu as en tête.</div>
+<div class="bd" id="rpb"></div></div>
+<div class="msg" id="rpmsg" style="margin-top:6px"></div>
+</div>
 <details class="coul" id="coul"><summary><b>Couleur</b> <span class="msg" id="cres"></span></summary>
 <div class="reg" style="margin-top:10px">
 <label>Look</label><div><span class="seg" id="clook"></span></div>
@@ -189,7 +221,7 @@ async function charger(){
   if(!ev.length){g.innerHTML='<div class="empty">Aucun event trouvé. Branche ton disque ou clique « Choisir un autre dossier ».</div>'}
   ev.forEach(e=>{const d=document.createElement('div');d.className='ev'+(sel===e.chemin?' sel':'');
     d.innerHTML=`<div class=n>${e.nom}</div><div class=m>${e.disque} · ${e.rushs} rushs</div>`;
-    d.onclick=()=>{if(sel!==e.chemin){sel=e.chemin;$('vhd').innerHTML='';$('vap').innerHTML='';chargerPlan()}charger();majBouton()};g.appendChild(d)});
+    d.onclick=()=>{if(sel!==e.chemin){sel=e.chemin;RUSHS=[];RPK=-1;$('rp').style.display='none';$('tri').style.display='none';$('vhd').innerHTML='';$('vap').innerHTML='';chargerPlan()}charger();majBouton()};g.appendChild(d)});
 }
 async function choisir(){const r=await api('/api/choisir'); if(r.chemin){sel=r.chemin.replace(/\/$/,'');charger();chargerPlan();majBouton()}}
 function dessinerSons(){
@@ -200,13 +232,13 @@ function dessinerSons(){
 async function chargerSons(){const r=await api('/api/sons');SONS=r.sons;if(son&&son!=='tous'&&!SONS.find(x=>x.chemin===son))son='';dessinerSons()}
 async function ajouterSon(){const r=await api('/api/ajouter_son');SONS=r.sons;dessinerSons()}
 function occupe(){return etat==='travail'||etat==='installation'}
-function majBouton(){$('go').disabled=!sel||occupe()||FILEON;$('bhd').disabled=occupe()||FILEON;$('bap').disabled=occupe();$('bfile').disabled=occupe()}
+function majBouton(){$('go').disabled=!sel||occupe()||FILEON;$('bhd').disabled=occupe()||FILEON;$('bap').disabled=occupe();$('bfile').disabled=occupe();$('btri').disabled=!sel||occupe()||FILEON}
 async function preparer(autre){
   const v=autre&&PLAN?PLAN.variante+1:0;
   const q=new URLSearchParams({event:sel,duree:$('duree').value,style,son,variante:v,format:fmt});
   const r=await api('/api/preparer?'+q); if(!r.ok){alert(r.erreur);return} $('vhd').innerHTML='';$('vap').innerHTML='';poll();
 }
-async function chargerPlan(){if(!sel){$('plan').style.display='none';return} const r=await api('/api/plan?event='+enc(sel)); LUTOK=r.lut_dispo; PLAN=r.plan; dessinerPlan()}
+async function chargerPlan(){if(!sel){$('plan').style.display='none';return} RPK=-1;$('rp').style.display='none'; const r=await api('/api/plan?event='+enc(sel)); LUTOK=r.lut_dispo; PLAN=r.plan; dessinerPlan()}
 function vcls(){return PLAN&&PLAN.format==='16:9'?'vh':'vv'}
 function dessinerPlan(){
   if(!PLAN){$('plan').style.display='none';return}
@@ -221,7 +253,9 @@ function dessinerPlan(){
     d.innerHTML=`<img src="/api/image?p=${enc(p.vignette)}"><div class=t>${k+1}. ${(p.b-p.a).toFixed(1)} s</div><div>${lab}&nbsp;</div>
      <div class=bt><button title="Changer" onclick="retoucher(${k},'changer')">↻</button><button title="Retirer" onclick="retoucher(${k},'retirer')">✕</button>`+
      `<button title="Favori" class="${p.favori?'st':''}" onclick="favori(${k})">${p.favori?'★':'☆'}</button>`+
-     (PLAN.format==='16:9'?'':`<button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button>`)+`</div>`;
+     (PLAN.format==='16:9'?'':`<button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button>`)+`</div>`+
+     `<button class="rb" onclick="ouvrirRp(${k})">⇄ Remplacer</button>`;
+    d.querySelector('img').onclick=()=>ouvrirRp(k); if(RPK===k)d.classList.add('on');
     sb.appendChild(d)});
   $('mnote').innerHTML=(PLAN.favoris?`★ ${PLAN.favoris} favori(s) pour cet event · `:'')+(PLAN.deja?`${PLAN.deja} moments déjà validés sont mis de côté <a href="#" onclick="resetMoments();return false" style="color:var(--mut)">(les autoriser à nouveau)</a>`:'');
   dessinerCouleur();
@@ -261,6 +295,67 @@ async function couleur(){
   $('pmsg').textContent=r.ok?'':r.erreur; if(r.ok){LUTOK=r.lut_dispo;PLAN=r.plan;$('vap').innerHTML='';dessinerPlan()}
 }
 async function importerLut(){const r=await api('/api/lut_importer'); if(r.ok){LUTOK=true;$('clutn').textContent='✓ '+r.nom;$('clut').checked=true;couleur()}}
+/* ---- Remplacer un plan ---- */
+let RPK=-1, RPMODE='sug', RUSHS=[];
+const pc=x=>Math.round(x*100)+' %';
+function fermerRp(){RPK=-1;$('rp').style.display='none';dessinerPlan()}
+async function ouvrirRp(k){
+  RPK=k; const p=PLAN.plans[k]; $('rp').style.display='block'; dessinerPlan();
+  $('rptitre').textContent=`Remplacer le plan ${k+1} · ${(p.b-p.a).toFixed(1)} s`+(p.type==='sync'?' (drop)':p.type==='ralenti'?' (ralenti)':'');
+  $('rpinfo').textContent='';
+  seg('rpmode',[['sug','Suggestions'],['br','Parcourir un rush']],RPMODE,m=>{RPMODE=m;ouvrirRp(RPK)});
+  $('rpsug').style.display=RPMODE==='sug'?'block':'none'; $('rpbr').style.display=RPMODE==='br'?'block':'none';
+  if(RPMODE==='sug'){
+    $('rpc').innerHTML='<div class=msg>Recherche des extraits qui collent à ce moment du morceau…</div>';
+    const r=await api(`/api/candidats?event=${enc(sel)}&case=${k}`); if(RPK!==k)return;
+    if(!r.ok){$('rpc').innerHTML='<div class=err>'+r.erreur+'</div>';return}
+    const e=r.energie; $('rpinfo').textContent='· musique '+(e>=.66?'forte':e<.33?'calme':'moyenne')+' ici : extraits classés par compatibilité';
+    $('rpc').innerHTML=r.candidats.length?r.candidats.map((c,i)=>`<div class=mo onclick="remplacer(${k},'${c.clip}',${c.start},0)">
+      <div class=strip style="background-image:url('/api/image?p=${enc(c.strip)}')"></div>
+      <div style="margin-top:5px"><span class=cp>${pc(c.compat)}</span><b>Rush ${c.rush}</b> · ${Math.floor(c.start/60)}:${String(Math.floor(c.start%60)).padStart(2,'0')}</div>
+      <div>${c.intensite} · ${c.raisons.join(', ')}</div></div>`).join(''):'<div class=msg>Aucun autre extrait libre pour cette case. Essaie « Parcourir un rush ».</div>';
+  } else {
+    if(!RUSHS.length){const r=await api('/api/rushs?event='+enc(sel)); RUSHS=r.rushs}
+    const cur=$('rprush').value||p.clip;
+    $('rprush').innerHTML=RUSHS.map(r=>`<option value="${r.clip}">Rush ${r.rush}${r.heure?' · '+r.heure:''} · ${dur(r.duree)}${r.ralenti?' · ralenti':''}</option>`).join('');
+    $('rprush').value=RUSHS.some(r=>r.clip===cur)?cur:(RUSHS[0]||{}).clip; chargerBande();
+  }
+}
+async function chargerBande(){
+  const k=RPK, clip=$('rprush').value; if(!clip)return; $('rpb').innerHTML='<div class=msg>Images du rush… (quelques secondes la première fois)</div>';
+  const r=await api(`/api/bande?event=${enc(sel)}&clip=${enc(clip)}`); if(RPK!==k)return;
+  if(!r.ok){$('rpb').innerHTML='<div class=err>'+r.erreur+'</div>';return}
+  const dans=(t,ty)=>r.marques.some(m=>m.t===ty&&t+1>m.a&&t<m.b);
+  $('rpb').innerHTML=r.images.map((im,i)=>{const v=r.intensite[i]||0, c=`hsl(66,100%,${8+v*42}%)`;
+    const cl=(dans(im.t,'plan')?' plan':'')+(dans(im.t,'deja')?' deja':'')+(dans(im.t,'moment')?' mom':'');
+    return `<div class="fr${cl}" onclick="remplacer(${k},'${clip}',${im.t},1)" title="${dans(im.t,'moment')?'Moment fort repéré à l\'analyse':''}"><img loading=lazy src="/api/image?p=${enc(im.img)}"><i style="background:${c}"></i><small>${Math.floor(im.t/60)}:${String(Math.floor(im.t%60)).padStart(2,'0')}</small></div>`}).join('');
+}
+async function remplacer(k,clip,t,bande){
+  $('rpmsg').textContent='Remplacement et recalage sur la musique…'; $('sb').classList.add('busy');
+  const ex=bande&&$('rpexact').checked?1:0;
+  const r=await api(`/api/remplacer?event=${enc(sel)}&case=${k}&clip=${enc(clip)}&t=${t}&exact=${ex}`); $('sb').classList.remove('busy');
+  if(!r.ok){$('rpmsg').textContent=r.erreur;return}
+  PLAN=r.plan; $('vap').innerHTML=''; RPK=-1; $('rp').style.display='none'; $('rpmsg').textContent=''; dessinerPlan();
+  $('pmsg').textContent=`Plan ${k+1} remplacé et recalé sur les temps. Clique « Voir l'aperçu » pour juger.`;
+}
+
+/* ---- Tri des moments ---- */
+let TRI=[];
+async function ouvrirTri(){if(!sel)return; $('tri').style.display='block'; const r=await api('/api/tri?event='+enc(sel));
+  if(r.items&&r.items.length){TRI=r.items;dessinerTri()} else lancerTri()}
+async function lancerTri(){const r=await api('/api/tri?lancer=1&event='+enc(sel)); if(!r.ok){alert(r.erreur);return}
+  $('trig').innerHTML='<div class=msg>Analyse et images des meilleurs moments… (la progression s\'affiche en haut)</div>'; poll()}
+function dessinerTri(){
+  const nf=TRI.filter(m=>m.fav).length, nb=TRI.filter(m=>m.ban).length;
+  $('trinfo').textContent=`${TRI.length} moments · ★ ${nf} · ✕ ${nb}`;
+  $('trig').innerHTML=TRI.map((m,i)=>`<div class="mo${m.fav?' fav':''}${m.ban?' ban':''}">
+    <div class=strip style="background-image:url('/api/image?p=${enc(m.strip)}')"></div>
+    <div style="margin-top:5px"><b>Rush ${m.rush}</b> · ${Math.floor(m.start/60)}:${String(Math.floor(m.start%60)).padStart(2,'0')} · ${Math.round(m.end-m.start)} s${m.deja?' · déjà posté':''}</div>
+    <div>${(m.raisons||[]).join(', ')}</div>
+    <div class=bt><button class="${m.fav?'on':''}" onclick="marquer(${i},'fav')">★</button><button class="${m.ban?'on':''}" onclick="marquer(${i},'ban')">✕</button></div></div>`).join('');
+}
+async function marquer(i,a){const r=await api(`/api/tri?event=${enc(sel)}&i=${i}&action=${a}`); if(r.ok){TRI=r.items;dessinerTri()}}
+
 async function hd(){const r=await api('/api/hd?event='+enc(sel)); if(!r.ok){alert(r.erreur);return} poll()}
 function ouvrir(p,rev){api('/api/ouvrir?'+new URLSearchParams({chemin:p,reveler:rev?'1':''}))}
 
@@ -387,7 +482,7 @@ async function poll1(){
   etat=s.etape; tache=s.tache; $('ver').innerHTML='v'+s.version+'<br>'+s.code+(s.maj?' · '+s.maj:'');
   $('install').style.display=s.etape==='installation'?'block':'none';
   if(s.etape==='installation'){$('ibar').style.width=(s.progress*100)+'%';$('imsg').textContent=s.message}
-  const T={import:'Import de la carte',preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
+  const T={tri:'Tri des moments',import:'Import de la carte',preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
   const show=s.etape==='travail'||s.etape==='erreur';
   $('job').style.display=show?'block':'none';
   if(show){$('jtitre').textContent=(T[s.tache]||'')+' · '+s.event.split('/').pop().replace('.json','');
@@ -401,6 +496,7 @@ async function poll1(){
     if(s.tache==='hd'&&!FILEON&&s.resultat&&s.resultat.reel&&s.event===sel){const R=s.resultat;
       $('vhd').innerHTML=`<div><video class=${vcls()} controls src="/api/video?p=${enc(R.reel)}"></video><div class=msg>HD prêt</div>
        <div class=row style="margin-top:8px"><button onclick='valider(${JSON.stringify(R.reel)})'>Valider</button><button class="sec s" onclick='ouvrir(${JSON.stringify(R.reel)},1)'>Finder</button></div></div>`}
+    if(s.tache==='tri'&&s.event===sel){const r=await api('/api/tri?event='+enc(sel)); TRI=r.items||[]; dessinerTri()}
     if(s.tache==='habiller'&&s.resultat){$('hmsg').textContent='Habillé ✓';await chargerLib(); if(FID===s.resultat.id)ouvrirFiche(FID)}
   }
   avant=cle;

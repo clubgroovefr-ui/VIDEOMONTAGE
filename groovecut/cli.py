@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 from . import analyze as an
-from . import capcut, premiere, reels, report
+from . import capcut, premiere, reels, remplacer, report
 from .probe import Clip, scan
 from .select import DEFAULT_WEIGHTS, Extract, pick_extracts, score_event
 
@@ -197,10 +197,10 @@ def cmd_plan(a):
             return []
     plan = reels.plan_reel(clips, scores, extracts, total=a.duree, style=a.style, variante=a.variante,
                            son=a.son, son_debut=a.son_debut, fmt=a.format,
-                           favoris=lire("favoris.json"), utilises=lire("utilises.json"))
+                           favoris=lire("favoris.json"), utilises=lire("utilises.json"), bannis=lire("bannis.json"))
     byname = {c.name: c for c in clips}
-    used = {p["clip"] for p in plan["plans"]} | {r["clip"] for r in plan["reserve"]}
-    plan["clips"] = {n: _clip_to_dict(byname[n]) for n in used}
+    plan["clips"] = {c.name: _clip_to_dict(c) for c in clips}  # tous : pour remplacer un plan par n'importe quel rush
+    remplacer.ecrire_index(gc, plan["clips"], scores, extracts)
     plan["event"] = str(event)
     dst = Path(a.sortie) if a.sortie else event / "groovecut" / "plan" / "plan.json"
     _save_plan(plan, dst, byname)
@@ -214,6 +214,70 @@ def cmd_retoucher(a):
     reels.edit_plan(plan, byname, a.case, a.action)
     _save_plan(plan, path, byname)
     print("ok")
+
+
+def _lire(gc: Path, name: str) -> list:
+    try:
+        return json.loads((gc / name).read_text(encoding="utf-8")) if (gc / name).exists() else []
+    except ValueError:
+        return []
+
+
+def cmd_candidats(a):
+    """Extraits de remplacement pour une case, classés par compatibilité -> plan/candidats.json."""
+    path = Path(a.plan)
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    gc = Path(plan["event"]) / "groovecut"
+    info, z = remplacer.lire_index(gc)
+    ex = _lire(gc, "utilises.json") + [dict(m, dur=m["end"] - m["start"]) for m in _lire(gc, "bannis.json")]
+    out = remplacer.candidats(plan, info, z, a.case, path.parent / "candidats", exclus=ex)
+    for f in (path.parent / "candidats").glob("*.jpg"):  # on ne garde que les images de cette liste
+        if str(f) not in {c["strip"] for c in out}:
+            f.unlink()
+    (path.parent / "candidats.json").write_text(json.dumps({"case": a.case, "energie": round(remplacer.energie_case(plan, a.case), 2), "candidats": out}, ensure_ascii=False),
+                                                encoding="utf-8")
+    print(f"{len(out)} extraits proposés")
+
+
+def cmd_bande(a):
+    """Une image par seconde d'un rush -> groovecut/bandes/<rush>/ et plan/bande.json."""
+    path = Path(a.plan)
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    gc = Path(plan["event"]) / "groovecut"
+    info, z = remplacer.lire_index(gc)
+    if a.clip not in info["clips"]:
+        sys.exit("Rush inconnu.")
+    out = remplacer.bande(info, z, a.clip, gc / "bandes", plan=plan, exclus=_lire(gc, "utilises.json"))
+    (path.parent / "bande.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    print(f"{len(out['images'])} images")
+
+
+def cmd_remplacer(a):
+    path = Path(a.plan)
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    gc = Path(plan["event"]) / "groovecut"
+    info, z = remplacer.lire_index(gc)
+    for n, d in info["clips"].items():
+        plan["clips"].setdefault(n, d)
+    byname = _clips_from_plan(plan)
+    if a.clip not in byname:
+        sys.exit("Rush inconnu.")
+    remplacer.remplacer(plan, byname, z, a.case, a.clip, a.t, libre=a.exact)
+    _save_plan(plan, path, byname)
+    print("ok")
+
+
+def cmd_tri(a):
+    """Analyse (si besoin) et liste les meilleurs moments de l'event pour les trier avant le montage."""
+    _check_ffmpeg()
+    event = Path(a.event).expanduser().resolve()
+    clips, scores, extracts = _load_event(event)
+    gc = event / "groovecut"
+    remplacer.ecrire_index(gc, {c.name: _clip_to_dict(c) for c in clips}, scores, extracts)
+    info, z = remplacer.lire_index(gc)
+    out = remplacer.tri(info, z, gc / "tri", n=a.n)
+    (gc / "tri.json").write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    print(f"{len(out)} moments à trier -> {gc / 'tri.json'}")
 
 
 def cmd_rendu(a):
@@ -331,6 +395,29 @@ def main(argv=None):
     rd.add_argument("--apercu", action="store_true")
     rd.add_argument("--sortie")
     rd.set_defaults(func=cmd_rendu)
+
+    ca = sub.add_parser("candidats", help="extraits de remplacement pour une case, classés par compatibilité")
+    ca.add_argument("plan")
+    ca.add_argument("case", type=int)
+    ca.set_defaults(func=cmd_candidats)
+
+    ba = sub.add_parser("bande", help="une image par seconde d'un rush (pour choisir un moment)")
+    ba.add_argument("plan")
+    ba.add_argument("clip")
+    ba.set_defaults(func=cmd_bande)
+
+    rp = sub.add_parser("remplacer", help="met un moment précis dans une case, recalé sur la musique")
+    rp.add_argument("plan")
+    rp.add_argument("case", type=int)
+    rp.add_argument("clip")
+    rp.add_argument("t", type=float)
+    rp.add_argument("--exact", action="store_true", help="garde l'instant tel quel (pas de recherche autour)")
+    rp.set_defaults(func=cmd_remplacer)
+
+    tr = sub.add_parser("tri", help="liste les meilleurs moments de l'event pour les trier (★ / ✕) avant le montage")
+    tr.add_argument("event")
+    tr.add_argument("--n", type=int, default=40)
+    tr.set_defaults(func=cmd_tri)
 
     co = sub.add_parser("couleur", help="règle la colorimétrie d'un storyboard (look, intensité, LUT…)")
     co.add_argument("plan")

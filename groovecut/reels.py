@@ -458,7 +458,8 @@ def _chevauche(clip: str, a: float, b: float, moments: list, marge: float = 1.0)
 
 def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float = 20.0, style: str = "A",
               variante: int = 0, son=None, son_debut: Optional[float] = None, log=print,
-              fmt: str = "9:16", favoris: Optional[list] = None, utilises: Optional[list] = None) -> dict:
+              fmt: str = "9:16", favoris: Optional[list] = None, utilises: Optional[list] = None,
+              bannis: Optional[list] = None) -> dict:
     """Prépare un Reel sans le rendre : musique, cases, plan choisi pour chaque case, plans de réserve.
 
     Format court (<= 30 s) : un passage, un drop. Format long : plusieurs parties dans l'ordre de la soirée,
@@ -566,6 +567,9 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
         if any(e.clip == s["sync"] and not (e.end < s["start"] or e.start > s["start"] + s["dur"]) for s in sections):
             continue  # ce passage sert déjà de son + image synchronisée
         cands.append(e)
+    if bannis:  # moments écartés au tri : jamais proposés
+        ban = [{"clip": m["clip"], "start": m["start"], "dur": m["end"] - m["start"]} for m in bannis]
+        cands = [e for e in cands if not _chevauche(e.clip, e.start, e.end, ban, marge=0.0)] or cands
     if not cands:
         raise SystemExit("Aucun moment fort trouvé.")
     if utilises:
@@ -643,7 +647,7 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
                 sc_, sh = used[len(out) % len(used)]
             sh = Shot(sh.clip, caler_geste(sh.clip, sh.start, b - a, s["temps"]), sh.dur, sh.cx, sh.mode)
             d = _shot_dict(sh, sc_)
-        d.update(a=round(a, 3), b=round(b, 3), type=t, partie=i, temps=s["temps"])
+        d.update(a=round(a, 3), b=round(b, 3), type=t, partie=i, temps=s["temps"], energie=round(s["energie"], 3))
         out.append(d)
     first = sections[0]
     return {
@@ -668,7 +672,18 @@ def edit_plan(plan: dict, byname: Dict[str, Clip], k: int, action: str) -> dict:
     res = [r for r in plan["reserve"] if (r["clip"], r["start"]) not in {(e["clip"], e["start"]) for e in plan["exclus"]}]
     if not res:
         raise SystemExit("Plus de plan de rechange pour ce Reel : demande une autre proposition.")
-    new = res.pop(0)
+    # le plan de rechange dont l'intensité colle le mieux à l'énergie de la case
+    es = sorted(x.get("energie") for x in plan["plans"] if x.get("energie") is not None)
+    j = 0
+    if p.get("energie") is not None and len(es) > 1 and len(res) > 1:
+        pe = sum(1 for x in es if x < p["energie"]) / (len(es) - 1)
+        sc = sorted(r.get("score", 0.0) for r in res if r.get("score", 0.0) < 90)
+        if sc:
+            def pr(r):
+                v = r.get("score", 0.0)
+                return 0.0 if v >= 90 else abs(sum(1 for x in sc if x < v) / max(1, len(sc) - 1) - pe)
+            j = min(range(min(len(res), 8)), key=lambda i: pr(res[i]))
+    new = res.pop(j)
     plan["reserve"] = res
     old = {key: p[key] for key in ("clip", "start", "dur", "score") if key in p}
     if p["type"] != "sync":  # le plan synchro est lié au son, on ne le remet pas en réserve

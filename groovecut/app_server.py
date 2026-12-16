@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.14.0"
+VERSION = "0.15.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -345,6 +345,70 @@ def run_preparer(event: str, duree: float, style: str, son: str, variante: int, 
             STATE.update(etape="erreur", erreur=_rerr(e))
 
 
+def run_tri(event: str) -> None:
+    """Analyse (si besoin) puis liste les meilleurs moments à trier (★ / ✕) avant le montage."""
+    try:
+        with LOCK:
+            STATE.update(etape="travail", tache="tri", progress=0.0, event=event, resultat=None, erreur="", log=[])
+        if not env_ok():
+            setup(0.0, 0.15)
+        base = 0.15 if STATE["progress"] >= 0.15 else 0.0
+
+        def prog(line):
+            m = re.search(r"\[(\d+)/(\d+)\]", line)
+            if m:
+                k, n = int(m.group(1)), int(m.group(2))
+                STATE["progress"] = base + (0.8 - base) * (k - 1) / max(1, n)
+                log(f"Analyse {k}/{n}")
+        if not _analyse_a_jour(Path(event)):
+            log("Analyse des rushs…")
+            _gc("extraits", event, on_line=prog)
+        STATE["progress"] = max(STATE["progress"], 0.8)
+        log("Images des meilleurs moments…")
+        _gc("tri", event)
+        with LOCK:
+            STATE.update(etape="fini", progress=1.0, resultat={"tri": True})
+        log("Moments prêts à trier.")
+    except Exception as e:  # noqa: BLE001
+        with LOCK:
+            STATE.update(etape="erreur", erreur=_rerr(e))
+
+
+def _chev(m: dict, clip: str, a: float, b: float) -> bool:
+    return m["clip"] == clip and a < m.get("end", m["start"] + m.get("dur", 2.0)) and b > m["start"]
+
+
+def tri_liste(event: str) -> list:
+    f = Path(event) / "groovecut" / "tri.json"
+    if not f.exists():
+        return []
+    try:
+        items = json.loads(f.read_text(encoding="utf-8"))
+    except ValueError:
+        return []
+    favs, bans = moments_lire(event, "favoris.json"), moments_lire(event, "bannis.json")
+    deja = moments_lire(event, "utilises.json")
+    for m in items:
+        m["fav"] = any(_chev(x, m["clip"], m["start"], m["end"]) for x in favs)
+        m["ban"] = any(_chev(x, m["clip"], m["start"], m["end"]) for x in bans)
+        m["deja"] = any(_chev(x, m["clip"], m["start"], m["end"]) for x in deja)
+    return items
+
+
+def tri_marquer(event: str, i: int, action: str) -> list:
+    items = tri_liste(event)
+    m = items[i]
+    favs = [x for x in moments_lire(event, "favoris.json") if not _chev(x, m["clip"], m["start"], m["end"])]
+    bans = [x for x in moments_lire(event, "bannis.json") if not _chev(x, m["clip"], m["start"], m["end"])]
+    if action == "fav" and not m["fav"]:
+        favs.append({"clip": m["clip"], "start": m["coeur"], "dur": 2.0})
+    if action == "ban" and not m["ban"]:
+        bans.append({"clip": m["clip"], "start": m["start"], "end": m["end"]})
+    moments_ecrire(event, "favoris.json", favs)
+    moments_ecrire(event, "bannis.json", bans)
+    return tri_liste(event)
+
+
 def run_hd(event: str, plan=None, quiet: bool = False) -> str:
     """Rend en HD le storyboard actuel (ou celui donné) et seulement lui. Retourne le chemin du Reel."""
     plan = plan or plan_path(event)
@@ -472,7 +536,7 @@ def plan_public(event: str):
             "reserve": len(p["reserve"]), "parties": len(p.get("sections") or [1]),
             "apercu": str(ap) if ap.exists() and ap.stat().st_mtime >= f.stat().st_mtime else "",
             "plans": [{"type": x["type"], "a": x["a"], "b": x["b"], "mode": x.get("mode"),
-                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "partie": x.get("partie", 0), "favori": est(favs, x)} for x in p["plans"]],
+                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "clip": x["clip"], "partie": x.get("partie", 0), "favori": est(favs, x)} for x in p["plans"]],
             "format": p.get("format", "9:16"), "favoris": len(favs), "deja": len(deja),
             "couleur": dict(COULEUR_DEF, **{k: v for k, v in (p.get("couleur") or {}).items() if k != "lut"},
                             lut=bool((p.get("couleur") or {}).get("lut")))}
@@ -855,6 +919,56 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "erreur": str(e)}, 500)
             finally:
                 PLAN_LOCK.release()
+        elif u.path in ("/api/candidats", "/api/bande", "/api/remplacer"):
+            ev = q.get("event", "")
+            if not plan_path(ev).exists():
+                return self._json({"ok": False, "erreur": "prépare d'abord le montage"}, 400)
+            if not (Path(ev) / "groovecut" / "index" / "index.json").exists():
+                return self._json({"ok": False, "erreur": "storyboard d'une ancienne version : clique « Autre proposition » pour en refaire un"}, 400)
+            if STATE["etape"] == "travail" and u.path == "/api/remplacer":
+                return self._json({"ok": False, "erreur": "un traitement est déjà en cours"}, 409)
+            if not PLAN_LOCK.acquire(blocking=False):
+                return self._json({"ok": False, "erreur": "patiente, modification en cours"}, 409)
+            try:
+                pp = plan_path(ev)
+                if u.path == "/api/candidats":
+                    _gc("candidats", pp, int(q.get("case", 0)))
+                    self._json(dict(json.loads((pp.parent / "candidats.json").read_text(encoding="utf-8")), ok=True))
+                elif u.path == "/api/bande":
+                    _gc("bande", pp, q.get("clip", ""))
+                    self._json(dict(json.loads((pp.parent / "bande.json").read_text(encoding="utf-8")), ok=True))
+                else:
+                    _gc("remplacer", pp, int(q.get("case", 0)), q.get("clip", ""), float(q.get("t", 0)),
+                        *(["--exact"] if q.get("exact") == "1" else []))
+                    self._json({"ok": True, "plan": plan_public(ev)})
+            except Exception as e:  # noqa: BLE001
+                self._json({"ok": False, "erreur": str(e)}, 500)
+            finally:
+                PLAN_LOCK.release()
+        elif u.path == "/api/rushs":
+            f = Path(q.get("event", "")) / "groovecut" / "index" / "index.json"
+            if not f.exists():
+                return self._json({"rushs": []})
+            info = json.loads(f.read_text(encoding="utf-8"))
+            rs = sorted(info["clips"].items(), key=lambda kv: (kv[1].get("creation_time") or "", kv[0]))
+            self._json({"rushs": [{"clip": n, "rush": n.split("_")[-2] if n.count("_") >= 2 else n[-4:],
+                                   "duree": round(c.get("duration") or 0), "heure": (c.get("creation_time") or "")[11:16],
+                                   "ralenti": bool((c.get("extra") or {}).get("ralenti"))} for n, c in rs]})
+        elif u.path == "/api/tri":
+            ev = q.get("event", "")
+            if q.get("lancer") == "1":
+                if QUEUE["marche"] or STATE["etape"] in ("travail", "installation"):
+                    return self._json({"ok": False, "erreur": "un traitement est déjà en cours"}, 409)
+                if not ev or not Path(ev).is_dir():
+                    return self._json({"ok": False, "erreur": "dossier introuvable"}, 400)
+                threading.Thread(target=lambda: _sans_trace(run_tri, ev), daemon=True).start()
+                return self._json({"ok": True})
+            if "action" in q:
+                try:
+                    return self._json({"ok": True, "items": tri_marquer(ev, int(q.get("i", 0)), q["action"])})
+                except (IndexError, ValueError) as e:
+                    return self._json({"ok": False, "erreur": str(e)}, 400)
+            self._json({"ok": True, "items": tri_liste(ev)})
         elif u.path == "/api/couleur":
             ev = q.get("event", "")
             if not plan_path(ev).exists():
