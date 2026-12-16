@@ -207,6 +207,53 @@ def cmd_plan(a):
     print(f"Storyboard prêt : {len(plan['plans'])} plans, {plan['bpm']} BPM -> {dst}")
 
 
+MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre",
+        "novembre", "décembre"]
+
+
+def cmd_recap(a):
+    """Récap de plusieurs events : un bloc par event dans l'ordre de l'année -> <dossier>/groovecut/plan/plan.json."""
+    _check_ffmpeg()
+    dossier = Path(a.dossier).expanduser().resolve()
+    gc = dossier / "groovecut"
+    clips, scores, extracts, favoris, bannis, groupes = [], {}, [], [], [], []
+    vus = set()
+    for ev in a.events:
+        ev = Path(ev).expanduser().resolve()
+        try:
+            cl, sc, ex = _load_event(ev)
+        except SystemExit as e:
+            print(f"  {ev.name} ignoré : {e}")
+            continue
+        cl = [c for c in cl if c.name not in vus]  # un rush copié dans deux events ne compte qu'une fois
+        if not cl:
+            continue
+        names = {c.name for c in cl}
+        vus |= names
+        clips += cl
+        scores.update({k: v for k, v in sc.items() if k in names})
+        extracts += [e for e in ex if e.clip in names]
+        favoris += [f for f in _lire(ev / "groovecut", "favoris.json") if f.get("clip") in names]
+        bannis += [b for b in _lire(ev / "groovecut", "bannis.json") if b.get("clip") in names]
+        debut = min((c.creation_time for c in cl if c.creation_time), default="")
+        date = f"{MOIS[int(debut[5:7]) - 1]} {debut[:4]}" if len(debut) >= 7 and debut[5:7].isdigit() else ""
+        groupes.append({"nom": ev.name, "date": date, "debut": debut, "chemin": str(ev), "clips": sorted(names)})
+    if not groupes:
+        sys.exit("Aucun event analysé avec des moments forts.")
+    groupes.sort(key=lambda g: g["debut"] or "9999")
+    print(f"Récap de {len(groupes)} events : " + ", ".join(g["nom"] for g in groupes))
+    plan = reels.plan_reel(clips, scores, extracts, total=a.duree, style=a.style, variante=a.variante,
+                           son=a.son, son_debut=a.son_debut, fmt=a.format, favoris=favoris,
+                           utilises=_lire(gc, "utilises.json"), bannis=bannis, groupes=groupes)
+    plan["nom"] = "Récap"
+    plan["clips"] = {c.name: _clip_to_dict(c) for c in clips}
+    plan["event"] = str(dossier)
+    plan["recap"] = [{"nom": g["nom"], "chemin": g["chemin"], "date": g["date"]} for g in groupes]
+    remplacer.ecrire_index(gc, plan["clips"], scores, extracts)
+    _save_plan(plan, gc / "plan" / "plan.json", {c.name: c for c in clips})
+    print(f"Storyboard prêt : {len(plan['plans'])} plans, {plan['bpm']} BPM")
+
+
 def cmd_retoucher(a):
     path = Path(a.plan)
     plan = json.loads(path.read_text(encoding="utf-8"))
@@ -395,6 +442,17 @@ def main(argv=None):
     rd.add_argument("--apercu", action="store_true")
     rd.add_argument("--sortie")
     rd.set_defaults(func=cmd_rendu)
+
+    rc = sub.add_parser("recap", help="récap de plusieurs events (ex. l'année), un bloc par event dans l'ordre")
+    rc.add_argument("dossier", help="dossier de travail du récap (le storyboard y est rangé)")
+    rc.add_argument("--events", nargs="+", required=True)
+    rc.add_argument("--style", choices=list(reels.STYLES), default="A")
+    rc.add_argument("--duree", type=float, default=60.0)
+    rc.add_argument("--variante", type=int, default=0)
+    rc.add_argument("--format", choices=["9:16", "16:9"], default="9:16")
+    rc.add_argument("--son", nargs="*")
+    rc.add_argument("--son-debut", type=float, default=None)
+    rc.set_defaults(func=cmd_recap)
 
     ca = sub.add_parser("candidats", help="extraits de remplacement pour une case, classés par compatibilité")
     ca.add_argument("plan")

@@ -357,7 +357,7 @@ def _coupes_musique(total, period, phase, bps, drops, energy) -> list:
     for k in range(1, nb):
         if (k - ref) % bps or k in montee:
             continue
-        if bps <= 8 and (k - ref) % (2 * bps) and low[k - bps:k + bps].mean() > 0.7:
+        if bps <= 8 and (k - ref) % (2 * bps) and low[max(0, k - bps):k + bps].mean() > 0.7:
             continue  # break : plan deux fois plus long, toujours calé sur la grille du drop
         cuts.add(k)
     cuts = {k for k in cuts if not (k in montee and k not in fixed)}
@@ -456,14 +456,76 @@ def _chevauche(clip: str, a: float, b: float, moments: list, marge: float = 1.0)
     return any(m["clip"] == clip and a < m["start"] + m["dur"] + marge and b > m["start"] - marge for m in moments)
 
 
+def _recap_plans(groupes, sections, all_slots, cands, favoris, utilises, scores, byname, step, cadrer, variante, log):
+    """Récap : un bloc de cases par event, dans l'ordre de l'année ; ses meilleurs moments (★ d'abord) dedans."""
+    E = len(groupes)
+    gi = {c: g for g, grp in enumerate(groupes) for c in grp["clips"]}
+    libres = [k for k, sl in enumerate(all_slots) if sl["type"] == "libre"]
+    if any("groupe" in x for x in sections):  # musique des events : la partie i appartient à son event
+        blocs = [(sections[i]["groupe"], [k for k in libres if all_slots[k]["sec"] == i]) for i in range(len(sections))]
+    else:  # un seul morceau : on le partage en blocs égaux, un par event
+        n = len(libres)
+        actifs = list(range(E)) if n >= E else sorted(range(E), key=lambda g: -len(groupes[g]["clips"]))[:n]
+        actifs.sort()
+        bounds = [round(i * n / len(actifs)) for i in range(len(actifs) + 1)]
+        blocs = [(g, libres[bounds[i]:bounds[i + 1]]) for i, g in enumerate(actifs)]
+    used, reserve, assign, titres = [], [], {}, []
+    for g, bloc in blocs:
+        if not bloc:
+            continue
+        q = len(bloc)
+        pool = []
+        for f in favoris:
+            if gi.get(f["clip"]) == g and not _chevauche(f["clip"], f["start"], f["start"] + f.get("dur", step), utilises):
+                pool.append((99.0, Shot(byname[f["clip"]], float(f["start"]), step)))
+        mine = [e for e in cands if gi.get(e.clip) == g]
+        if mine:
+            off = (variante * q) % len(mine)
+            mine = mine[off:] + mine[:off]
+        for e in mine:
+            if favoris and _chevauche(e.clip, e.start, e.end, favoris, marge=0.0):
+                continue
+            k = 2 if (len(mine) < q and e.end - e.start >= 2.5 * step) else 1  # peu de moments : deux plans par extrait
+            for j in range(k):
+                a = e.start + j * (e.end - e.start) / k
+                st = _best_window(scores[e.clip], a, a + (e.end - e.start) / k, step)
+                pool.append((_intensite(scores[e.clip], st, step), Shot(byname[e.clip], st, step)))
+            if len(pool) >= q + 3:
+                break
+        if not pool:
+            log(f"  {groupes[g]['nom']} : aucun moment fort trouvé.")
+            continue
+        u, r = pool[:q], pool[q:]
+        for _, sh in u:
+            cadrer(sh)
+        u.sort(key=lambda t: (t[1].clip.creation_time, t[1].clip.name, t[1].start))
+        for k, shot in zip(sorted(bloc, key=lambda k: all_slots[k]["energie"]), sorted(u, key=lambda t: t[0])):
+            assign[k] = shot
+        for k in bloc[len(u):]:  # pas assez d'images pour cet event : on reprend ses plans
+            assign[k] = u[(k - bloc[0]) % len(u)]
+        used += u
+        reserve += r
+        t0 = min(all_slots[k]["a"] for k in bloc)
+        if any("groupe" in x for x in sections):
+            t0 = min(t0, min(sl["a"] for sl in all_slots if sl["sec"] == all_slots[bloc[0]]["sec"]))
+        titres.append({"t": round(t0, 3), "texte": groupes[g]["nom"], "sous": groupes[g].get("date", "")})
+    if not used:
+        raise SystemExit("Aucun moment fort trouvé dans ces events.")
+    log(f"  Récap : {len(titres)} events, {len(used)} plans, recadrés et calés sur les temps…")
+    return used, reserve, assign, titres
+
+
 def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float = 20.0, style: str = "A",
               variante: int = 0, son=None, son_debut: Optional[float] = None, log=print,
               fmt: str = "9:16", favoris: Optional[list] = None, utilises: Optional[list] = None,
-              bannis: Optional[list] = None) -> dict:
+              bannis: Optional[list] = None, groupes: Optional[list] = None) -> dict:
     """Prépare un Reel sans le rendre : musique, cases, plan choisi pour chaque case, plans de réserve.
 
     Format court (<= 30 s) : un passage, un drop. Format long : plusieurs parties dans l'ordre de la soirée,
     chacune autour de son drop (son de l'event), ou un long passage du morceau choisi avec tous ses drops.
+
+    groupes (récap de l'année) : [{"nom", "date", "clips": [noms]}] dans l'ordre de l'année. Chaque event a son bloc
+    de plans, dans l'ordre ; avec la musique des events, chaque event a sa partie autour de son propre drop.
     """
     sons = [son] if isinstance(son, str) else list(son or [])
     byname = {c.name: c for c in clips}
@@ -484,7 +546,27 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
 
     # 1. Musique : une ou plusieurs parties.
     sections = []
-    if sons:
+    if groupes:
+        n_sec = 1  # récap : le découpage se fait par event, pas par durée
+    if groupes and not sons:
+        sec = total / len(groupes)
+        for g, grp in enumerate(groupes):
+            names = set(grp["clips"])
+            bl = _beds([c for c in clips if c.name in names], scores, [e for e in ranked if e.clip in names],
+                       sec, 1 + variante, [], None, lambda *a: None)
+            if not bl:
+                log(f"  {grp['nom']} : pas de son exploitable, ses images iront dans la partie voisine.")
+                continue
+            b = bl[variante % len(bl)]
+            sections.append({"src": b["src"], "start": b["start"], "dur": sec, "groupe": g,
+                             "drops": [b["drop_at"]] if b["drop_at"] is not None else [], "sync": b["sync"]})
+        if not sections:
+            raise SystemExit("Aucun event avec du son exploitable : choisis un morceau pour le récap.")
+        sec = total / len(sections)
+        for x in sections:
+            x["dur"] = sec
+        log(f"  Récap : {len(sections)} parties de {sec:.0f} s, une par event, dans l'ordre de l'année")
+    elif sons:
         path = sons[variante % len(sons)]
         if n_sec == 1:
             bl = _beds(clips, scores, ranked, total, 3, [path], son_debut, log)
@@ -529,7 +611,7 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
             log(f"  {len(sections)} parties de {sec:.0f} s, dans l'ordre de la soirée")
 
     # 2. Tempo et cases de chaque partie.
-    slows = [c for c in clips if c.slowmo]
+    slows = [] if groupes else [c for c in clips if c.slowmo]
     n_slow_tot = min(len(slows), max(1, len(sections))) if slows else 0
     slow_secs = set(np.linspace(0, len(sections) - 1, n_slow_tot).round().astype(int).tolist()) if n_slow_tot else set()
     if sons and n_slow_tot and len(sections) == 1:
@@ -582,43 +664,48 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
         deja = []
     off = (variante * n_free) % max(1, len(cands))
     cands = cands[off:] + cands[:off] + deja
-    pool = []
-    for f in favoris:  # tes favoris passent en premier (sauf s'ils sont déjà dans un Reel validé)
-        if not _chevauche(f["clip"], f["start"], f["start"] + f.get("dur", step), utilises):
-            pool.append((99.0, Shot(byname[f["clip"]], float(f["start"]), step)))
-    if pool:
-        log(f"  {len(pool)} moment(s) favori(s) utilisé(s) en priorité.")
-    for e in cands:  # format long : un extrait assez long donne deux plans différents
-        if favoris and _chevauche(e.clip, e.start, e.end, favoris, marge=0.0):
-            continue  # déjà pris comme favori
-        k = 2 if (total > LONG and e.end - e.start >= 2.5 * step) else 1
-        for j in range(k):
-            a = e.start + j * (e.end - e.start) / k
-            st = _best_window(scores[e.clip], a, a + (e.end - e.start) / k, step)
-            pool.append((_intensite(scores[e.clip], st, step), Shot(byname[e.clip], st, step)))
-        if len(pool) >= n_free + 12:
-            break
-    used, reserve = pool[:n_free], pool[n_free:]
-    log(f"  Reel {nom} : recadrage de {len(used)} plans et calage des gestes sur les temps…")
-    for _, s in used:
-        cadrer(s)
+    titres = []
+    if groupes:
+        used, reserve, assign, titres = _recap_plans(groupes, sections, all_slots, cands, favoris, utilises, scores,
+                                                      byname, step, cadrer, variante, log)
+    if not groupes:
+        pool = []
+        for f in favoris:  # tes favoris passent en premier (sauf s'ils sont déjà dans un Reel validé)
+            if not _chevauche(f["clip"], f["start"], f["start"] + f.get("dur", step), utilises):
+                pool.append((99.0, Shot(byname[f["clip"]], float(f["start"]), step)))
+        if pool:
+            log(f"  {len(pool)} moment(s) favori(s) utilisé(s) en priorité.")
+        for e in cands:  # format long : un extrait assez long donne deux plans différents
+            if favoris and _chevauche(e.clip, e.start, e.end, favoris, marge=0.0):
+                continue  # déjà pris comme favori
+            k = 2 if (total > LONG and e.end - e.start >= 2.5 * step) else 1
+            for j in range(k):
+                a = e.start + j * (e.end - e.start) / k
+                st = _best_window(scores[e.clip], a, a + (e.end - e.start) / k, step)
+                pool.append((_intensite(scores[e.clip], st, step), Shot(byname[e.clip], st, step)))
+            if len(pool) >= n_free + 12:
+                break
+        used, reserve = pool[:n_free], pool[n_free:]
+        log(f"  Reel {nom} : recadrage de {len(used)} plans et calage des gestes sur les temps…")
+        for _, s in used:
+            cadrer(s)
 
-    # 4. Ordre : par partie (chronologique si format long), montée avant le drop, le plus fort après.
-    if len(sections) > 1:
-        used.sort(key=lambda t: (t[1].clip.creation_time, t[1].clip.name, t[1].start))
-    groups, k = [], 0
-    for i in range(len(sections)):
-        n_i = sum(1 for s in all_slots if s["sec"] == i and s["type"] == "libre")
-        groups.append(used[k:k + n_i])
-        k += n_i
-    # Mariage image / son : dans chaque partie, le plan le plus intense va sur la case la plus énergique.
-    assign = {}
-    for i, g in enumerate(groups):
-        idx = [k for k, sl in enumerate(all_slots) if sl["sec"] == i and sl["type"] == "libre"]
-        idx_sorted = sorted(idx, key=lambda k: all_slots[k]["energie"])
-        g_sorted = sorted(g, key=lambda t: t[0])
-        for k, shot in zip(idx_sorted, g_sorted):
-            assign[k] = shot
+        # 4. Ordre : par partie (chronologique si format long), montée avant le drop, le plus fort après.
+        if len(sections) > 1:
+            used.sort(key=lambda t: (t[1].clip.creation_time, t[1].clip.name, t[1].start))
+        groups, k = [], 0
+        for i in range(len(sections)):
+            n_i = sum(1 for s in all_slots if s["sec"] == i and s["type"] == "libre")
+            groups.append(used[k:k + n_i])
+            k += n_i
+        # Mariage image / son : dans chaque partie, le plan le plus intense va sur la case la plus énergique.
+        assign = {}
+        for i, g in enumerate(groups):
+            idx = [k for k, sl in enumerate(all_slots) if sl["sec"] == i and sl["type"] == "libre"]
+            idx_sorted = sorted(idx, key=lambda k: all_slots[k]["energie"])
+            g_sorted = sorted(g, key=lambda t: t[0])
+            for k, shot in zip(idx_sorted, g_sorted):
+                assign[k] = shot
     seqs = [iter(()) for _ in sections]
 
     out, slow_k = [], variante
@@ -657,6 +744,7 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
         "sections": [{k: v for k, v in sec.items()} for sec in sections],
         "bpm": first["bpm"], "phase": first["phase"], "plans": out,
         "reserve": [_shot_dict(sh, sc, framed=False) for sc, sh in reserve], "exclus": [],
+        "titres": titres,
     }
 
 

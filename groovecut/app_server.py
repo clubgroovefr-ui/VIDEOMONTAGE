@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.15.0"
+VERSION = "0.16.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -204,29 +204,62 @@ def count_rushs(folder: Path) -> int:
     return n
 
 
-def find_events() -> list:
-    """Dossiers d'events sur les disques branchés : un dossier qui contient des rushs."""
+EVENTS_META = SUP / "events.json"
+_EV_CACHE = {"t": 0.0, "data": None}
+
+
+def meta_events() -> dict:
+    try:
+        return json.loads(EVENTS_META.read_text(encoding="utf-8")) if EVENTS_META.exists() else {}
+    except ValueError:
+        return {}
+
+
+def find_events(force: bool = False) -> list:
+    """Events sur les disques branchés (et dossiers ajoutés) : un dossier de rushs, rangé ou non dans un dossier
+    général (ex. VIDEO CAM). Les sous-dossiers caméra sont fusionnés, les autres sous-dossiers sont des sous-events."""
+    from groovecut import rangement
+    if not force and _EV_CACHE["data"] is not None and time.time() - _EV_CACHE["t"] < 20:
+        return _EV_CACHE["data"]
     roots = [Path("/Volumes")] if Path("/Volumes").exists() else []
     extra = SUP / "dossiers.json"
-    manual = json.loads(extra.read_text()) if extra.exists() else []
-    events, seen = [], set()
+    try:
+        manual = json.loads(extra.read_text()) if extra.exists() else []
+    except ValueError:
+        manual = []
+    meta = meta_events()
+    found, seen = [], set()
 
-    def add(p: Path):
-        if str(p) in seen or not p.is_dir():
+    def add(chemin: str, nom: str, groupe: str = "", racine: bool = False):
+        if chemin in seen:
             return
-        files = [f for f in p.iterdir() if f.is_file() and f.suffix.lower() in VIDEO_EXT and not f.name.startswith("._")]
-        sub = [d for d in p.iterdir() if d.is_dir() and d.name.upper() in {"HQ", "PROXY"}]
-        if files or sub:
-            seen.add(str(p))
-            out = p / "groovecut"
-            events.append({"nom": p.name + (" (rushs à la racine du disque)" if _is_root(p) else ""), "chemin": str(p), "disque": p.parts[2] if len(p.parts) > 2 else "",
-                           "rushs": count_rushs(p),
-                           "reels": len(list((out / "reels").glob("*.mp4"))) if (out / "reels").exists() else 0,
-                           "extraits": (out / "extraits.html").exists()})
+        seen.add(chemin)
+        p = Path(chemin)
+        try:
+            r = rangement.resume(p) if not racine else {
+                "rushs": count_rushs(p), "photos": 0, "panos": 0, "taille": 0, "date": "", "annee": "", "sans_proxy": 0,
+                "analyse": (p / "groovecut" / "extraits.json").exists(), "reels": 0}
+        except OSError:
+            return
+        if not r["rushs"]:
+            return
+        m = meta.get(chemin, {})
+        found.append(dict(r, chemin=chemin, nom=nom + (" (racine du disque)" if racine else ""), groupe=groupe,
+                          disque=p.parts[2] if len(p.parts) > 2 else "",
+                          type=m.get("type") or rangement.type_defaut(groupe + " " + nom),
+                          extraits=r["analyse"]))
+
+    def add_dossier(d: Path):
+        """Un dossier ajouté à la main : un event, ou un dossier qui range des events."""
+        est = rangement._a_des_videos(d)
+        if est:
+            add(str(d), d.name)
+        for e in rangement.lister(d, 4, d.name if est else "", est):
+            add(e["chemin"], e["nom"], e["groupe"])
 
     for m in manual:
         try:
-            add(Path(m))
+            add_dossier(Path(m))
         except OSError:
             pass
     for root in roots:
@@ -237,16 +270,15 @@ def find_events() -> list:
             continue
         for disk in disks:
             try:
-                add(disk)  # rushs posés directement à la racine du disque
-            except (PermissionError, OSError):
-                pass
-            try:
-                for d in sorted(disk.iterdir()):
-                    if d.is_dir() and not d.name.startswith((".", "$")) and d.name != "groovecut":
-                        add(d)
+                if any(f.is_file() and f.suffix.lower() in VIDEO_EXT and not f.name.startswith("._") for f in disk.iterdir()):
+                    add(str(disk), disk.name, racine=True)  # rushs posés directement à la racine du disque
+                for e in rangement.lister(disk, 4):
+                    add(e["chemin"], e["nom"], e["groupe"])
             except (PermissionError, OSError):
                 continue
-    return events
+    found.sort(key=lambda e: (e["date"] or "0000", e["nom"]), reverse=True)
+    _EV_CACHE.update(t=time.time(), data=found)
+    return found
 
 
 def list_sons() -> list:
@@ -343,6 +375,97 @@ def run_preparer(event: str, duree: float, style: str, son: str, variante: int, 
     except Exception as e:  # noqa: BLE001
         with LOCK:
             STATE.update(etape="erreur", erreur=_rerr(e))
+
+
+RECAPS = SUP / "recaps"
+LOT = {"stop": False}
+
+
+def _cafe():
+    if sys.platform == "darwin":  # pas de mise en veille pendant un long traitement (l'écran peut s'éteindre)
+        try:
+            return subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+        except OSError:
+            return None
+    return None
+
+
+def run_lot(events: list) -> None:
+    """Analyse plusieurs events à la suite (la nuit), sans mise en veille. S'arrête proprement entre deux events."""
+    caf = _cafe()
+    LOT["stop"] = False
+    faits, rates = 0, []
+    try:
+        with LOCK:
+            STATE.update(etape="travail", tache="lot", progress=0.0, event=f"{len(events)} events", resultat=None,
+                         erreur="", log=[])
+        if not env_ok():
+            setup(0.0, 0.05)
+        n = len(events)
+        for i, ev in enumerate(events):
+            if LOT["stop"]:
+                log("Analyse arrêtée.")
+                break
+            nom = Path(ev).name
+
+            def prog(line, i=i, nom=nom):
+                m = re.search(r"\[(\d+)/(\d+)\]", line)
+                if m:
+                    k, t = int(m.group(1)), int(m.group(2))
+                    STATE["progress"] = (i + (k - 1) / max(1, t)) / n
+                    log(f"{nom} ({i + 1}/{n}) : rush {k}/{t}")
+            log(f"{nom} ({i + 1}/{n})…")
+            try:
+                _gc("extraits", ev, on_line=prog)
+                faits += 1
+            except Exception as e:  # noqa: BLE001  un event raté n'arrête pas les autres
+                rates.append(f"{nom} : {e}")
+            _EV_CACHE["data"] = None
+        with LOCK:
+            STATE.update(etape="fini", progress=1.0, resultat={"lot": faits, "rates": rates})
+        log(f"{faits} event(s) analysé(s)" + (f", {len(rates)} en erreur" if rates else ""))
+        notify("Groove Cut", f"Analyse terminée : {faits} event(s)" + (f", {len(rates)} en erreur" if rates else ""))
+    except Exception as e:  # noqa: BLE001
+        with LOCK:
+            STATE.update(etape="erreur", erreur=_rerr(e))
+    finally:
+        if caf:
+            caf.terminate()
+
+
+def run_recap(nom: str, events: list, duree: float, style: str, son: str, variante: int, fmt: str) -> None:
+    """Récap : analyse les events qui ne le sont pas encore, puis prépare le storyboard du récap."""
+    dossier = RECAPS / (re.sub(r"[/:]+", "-", nom).strip() or "Récap")
+    caf = _cafe()
+    try:
+        with LOCK:
+            STATE.update(etape="travail", tache="preparer", progress=0.0, event=str(dossier), resultat=None,
+                         erreur="", log=[])
+        if not env_ok():
+            setup(0.0, 0.1)
+        dossier.mkdir(parents=True, exist_ok=True)
+        todo = [e for e in events if not _analyse_a_jour(Path(e))]
+        for i, ev in enumerate(todo):
+            log(f"Analyse de {Path(ev).name} ({i + 1}/{len(todo)})…")
+            _gc("extraits", ev)
+            STATE["progress"] = 0.7 * (i + 1) / len(todo)
+        _EV_CACHE["data"] = None
+        log("Préparation du récap…")
+        _gc("recap", dossier, "--events", *events, "--duree", duree, "--style", style, "--variante", variante,
+            "--format", fmt, *_son_args(son), on_line=lambda line: log(line.strip()))
+        log("Couleur…")
+        _gc("couleur", plan_path(str(dossier)), couleur_args(reglages().get("couleur") or COULEUR_DEF))
+        (dossier / "recap.json").write_text(json.dumps({"nom": nom, "events": events}, ensure_ascii=False),
+                                            encoding="utf-8")
+        with LOCK:
+            STATE.update(etape="fini", progress=1.0, resultat={"plan": str(plan_path(str(dossier))), "ignores": []})
+        log("Storyboard du récap prêt.")
+    except Exception as e:  # noqa: BLE001
+        with LOCK:
+            STATE.update(etape="erreur", erreur=_rerr(e))
+    finally:
+        if caf:
+            caf.terminate()
 
 
 def run_tri(event: str) -> None:
@@ -538,6 +661,7 @@ def plan_public(event: str):
             "plans": [{"type": x["type"], "a": x["a"], "b": x["b"], "mode": x.get("mode"),
                        "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "clip": x["clip"], "partie": x.get("partie", 0), "favori": est(favs, x)} for x in p["plans"]],
             "format": p.get("format", "9:16"), "favoris": len(favs), "deja": len(deja),
+            "titres": p.get("titres") or [], "recap": [r["nom"] for r in p.get("recap") or []],
             "couleur": dict(COULEUR_DEF, **{k: v for k, v in (p.get("couleur") or {}).items() if k != "lut"},
                             lut=bool((p.get("couleur") or {}).get("lut")))}
 
@@ -697,6 +821,7 @@ def run_import(carte: str, dest: str, nom: str, analyser: bool) -> None:
             shutil.copystat(f, tmp)
             tmp.replace(t)
         log(f"Copie terminée : {len(todo)} fichiers dans {ev}")
+        _EV_CACHE["data"] = None
         f_ = SUP / "dossiers.json"
         cur = json.loads(f_.read_text()) if f_.exists() else []
         if str(ev) not in cur:
@@ -794,7 +919,8 @@ def valider(reel: str) -> dict:
          "format": plan.get("format", "9:16"),
          "style": plan.get("nom", style), "duree": plan.get("duree"),
          "son": Path(plan["son"]["src"]).stem if plan.get("son", {}).get("externe") else "musique de l'event",
-         "statut": {"insta": False, "tiktok": False}, "habille": "", "habillage": {}, "post": {}}
+         "statut": {"insta": False, "tiktok": False}, "habille": "", "habillage": {}, "post": {},
+         "titres": plan.get("titres") or []}
     (dest / (stem + ".json")).write_text(json.dumps(e, ensure_ascii=False, indent=1), encoding="utf-8")
     return entree(dest / (stem + ".json"))
 
@@ -848,9 +974,18 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 self._json(dict(STATE, version=VERSION, code=RUNNING_ID, installe=env_ok()))
         elif u.path == "/api/events":
-            self._json(find_events())
+            self._json(find_events(q.get("frais") == "1"))
+        elif u.path == "/api/event_type":
+            meta = meta_events()
+            ch = q.get("event", "")
+            meta.setdefault(ch, {})["type"] = "perso" if q.get("type") == "perso" else "event"
+            SUP.mkdir(parents=True, exist_ok=True)
+            EVENTS_META.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
+            _EV_CACHE["data"] = None
+            self._json({"ok": True})
         elif u.path == "/api/choisir":
-            path = osa('POSIX path of (choose folder with prompt "Choisis le dossier de l\'event")')
+            path = osa('POSIX path of (choose folder with prompt "Choisis un event, ou ton dossier qui range tous tes events (ex. VIDEO CAM)")')
+            _EV_CACHE["data"] = None
             if path:
                 f = SUP / "dossiers.json"
                 SUP.mkdir(parents=True, exist_ok=True)
@@ -896,6 +1031,46 @@ class Handler(BaseHTTPRequestHandler):
                     ev, min(120.0, max(10.0, float(q.get("duree", 20)))), style, q.get("son", ""), int(q.get("variante", 0)),
                     "16:9" if q.get("format") == "16:9" else "9:16")).start()
             self._json({"ok": True})
+        elif u.path == "/api/lot":
+            if q.get("action") == "arreter":
+                LOT["stop"] = True
+                return self._json({"ok": True})
+            if QUEUE["marche"] or STATE["etape"] in ("travail", "installation"):
+                return self._json({"ok": False, "erreur": "un traitement est déjà en cours"}, 409)
+            try:
+                evs = [e for e in json.loads(q.get("events", "[]")) if Path(e).is_dir()]
+            except ValueError:
+                evs = []
+            if not evs:
+                return self._json({"ok": False, "erreur": "aucun event à analyser"}, 400)
+            threading.Thread(target=lambda: _sans_trace(run_lot, evs), daemon=True).start()
+            self._json({"ok": True})
+        elif u.path == "/api/recap":
+            if QUEUE["marche"] or STATE["etape"] in ("travail", "installation"):
+                return self._json({"ok": False, "erreur": "un traitement est déjà en cours"}, 409)
+            try:
+                evs = [e for e in json.loads(q.get("events", "[]")) if Path(e).is_dir()]
+            except ValueError:
+                evs = []
+            if len(evs) < 2:
+                return self._json({"ok": False, "erreur": "coche au moins 2 events"}, 400)
+            style = q.get("style", "A") if q.get("style", "A") in ("A", "B", "C") else "A"
+            nom = q.get("nom", "").strip()[:60] or "Récap"
+            threading.Thread(target=lambda: _sans_trace(run_recap, nom, evs, min(180.0, max(20.0, float(q.get("duree", 60)))),
+                                                        style, q.get("son", ""), int(q.get("variante", 0)),
+                                                        "16:9" if q.get("format") == "16:9" else "9:16"), daemon=True).start()
+            self._json({"ok": True, "dossier": str(RECAPS / (re.sub(r"[/:]+", "-", nom).strip() or "Récap"))})
+        elif u.path == "/api/recaps":
+            out = []
+            if RECAPS.exists():
+                for d in sorted(RECAPS.iterdir()):
+                    f = d / "recap.json"
+                    if f.exists():
+                        try:
+                            out.append(dict(json.loads(f.read_text(encoding="utf-8")), dossier=str(d)))
+                        except ValueError:
+                            pass
+            self._json({"recaps": out})
         elif u.path == "/api/plan":
             self._json({"plan": plan_public(q.get("event", "")), "lut_dispo": LUT.exists()})
         elif u.path in ("/api/retoucher", "/api/apercu"):
@@ -1141,7 +1316,8 @@ class Handler(BaseHTTPRequestHandler):
                               "fin": fin == "carton", "fin_texte": q.get("fin_texte", "")[:80],
                               "fin_mode": fin, "signature": fin == "signature", "sig_mot": q.get("sig_mot", "")[:24],
                               "sig_style": "blanc" if q.get("sig_style") == "blanc" else "video",
-                              "sig_police": str(pol) if pol else ""}
+                              "sig_police": str(pol) if pol else "",
+                              "titres": e.get("titres", []) if q.get("titres", "1") == "1" else []}
             r = reglages()
             r.update(fin_mode=fin, sig_mot=e["habillage"]["sig_mot"] or r["sig_mot"], sig_style=e["habillage"]["sig_style"])
             REGLAGES.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")

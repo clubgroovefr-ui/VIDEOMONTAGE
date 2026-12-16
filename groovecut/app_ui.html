@@ -13,7 +13,12 @@ h2{font-size:13px;color:var(--mut);font-weight:600;text-transform:uppercase;lett
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px}
 .ev{background:var(--card);border-radius:12px;padding:12px 14px;border:2px solid transparent;cursor:pointer}
 .ev:hover{border-color:#333}.ev.sel{border-color:var(--acc)}
-.ev .n{font-size:15px;font-weight:700}.ev .m{color:var(--mut);font-size:12px;margin-top:3px}
+.ev .n{font-size:15px;font-weight:700}.ev .g{font-size:11px;color:var(--mut);font-weight:600}
+.ev .b{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px;align-items:center}.ev .b span{font-size:10.5px;padding:2px 7px;border-radius:6px;background:#2a2a2a;color:var(--mut)}
+.ev .b span.ok{background:#22351a;color:#b9e59a}.ev .b span.w{background:#4a3a12;color:#f2cf73}
+.ev .b a{font-size:11px;color:var(--mut);margin-left:auto;text-decoration:underline;cursor:pointer}
+.ev.coche{border-color:var(--acc)}.ev .cb{float:right;width:18px;height:18px;accent-color:#e5ff00}
+.an{margin:18px 0 8px;font-size:13px;color:var(--mut);font-weight:700;letter-spacing:.5px}.ev .m{color:var(--mut);font-size:12px;margin-top:3px}
 button{background:var(--acc);color:#000;border:0;border-radius:10px;padding:11px 18px;font-size:14px;font-weight:700;cursor:pointer}
 button.sec{background:var(--c2);color:var(--txt);font-weight:600}button.s{padding:6px 11px;font-size:12px}
 button:disabled{opacity:.35;cursor:default}
@@ -79,19 +84,24 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 <main>
 <div id="install" class="panel" style="display:none"><b>Première installation</b> (une seule fois, quelques minutes)
 <div class="bar"><i id="ibar"></i></div><div class="msg" id="imsg"></div></div>
-<div id="job" class="panel"><div class="row" style="justify-content:space-between"><b id="jtitre"></b><span class="msg" id="jmsg"></span></div><div class="bar"><i id="bar"></i></div></div>
+<div id="job" class="panel"><div class="row" style="justify-content:space-between"><b id="jtitre"></b><span class="row"><span class="msg" id="jmsg"></span><button class="sec s" id="bstop" style="display:none" onclick="api('/api/lot?action=arreter');this.textContent='Arrêt après l\'event en cours…'">Arrêter après l'event en cours</button></span></div><div class="bar"><i id="bar"></i></div></div>
 
 <!-- ============ CRÉER ============ -->
 <section id="creer" class="tab on">
 <div id="carte" class="panel" style="display:none;border:2px solid var(--acc)"></div>
-<h2>1. Event</h2>
-<div id="events" class="grid"></div>
-<div class="row" style="margin-top:10px"><button class="sec s" onclick="choisir()">Choisir un autre dossier…</button><button class="sec s" onclick="charger()">Actualiser</button></div>
+<div class="row" style="justify-content:space-between;margin-top:18px"><h2 style="margin:0">1. <span class="seg" id="smode"></span></h2>
+<div class="row"><select id="fannee" onchange="dessinerEvents()"></select><span class="seg" id="ftype"></span></div></div>
+<div class="msg" id="evinfo" style="margin-top:8px"></div>
+<div id="events"></div>
+<div id="recapbox" class="panel" style="display:none;border:1px solid #333">
+<div class="row"><b>Nom du récap</b><input type="text" id="rnom" style="width:220px" maxlength="60"><span class="msg" id="rinfo"></span></div>
+<div class="msg" style="margin-top:6px">Une partie par event coché, dans l'ordre de l'année, avec tes ★ en priorité. Avec « Musique de l'event », chaque event garde son propre drop ; avec un morceau, il est partagé entre les events. Les events pas encore analysés le seront d'abord.</div></div>
+<div class="row" style="margin-top:10px"><button class="sec s" id="blot" onclick="analyserTout()" style="display:none"></button><button class="sec s" onclick="choisir()">Ajouter un dossier…</button><button class="sec s" onclick="charger(1)">Actualiser</button></div>
 
 <h2>2. Réglages</h2>
 <div class="panel reg" style="margin-top:0">
 <label>Format</label><div><span class="seg" id="sfmt"></span></div>
-<label>Durée</label><div class="row"><select id="duree"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="25">25 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">1 min</option><option value="90">1 min 30</option><option value="120">2 min</option></select><span class="msg" id="dnote"></span></div>
+<label>Durée</label><div class="row"><select id="duree"><option value="15">15 s</option><option value="20" selected>20 s</option><option value="25">25 s</option><option value="30">30 s</option><option value="45">45 s</option><option value="60">1 min</option><option value="90">1 min 30</option><option value="120">2 min</option><option value="180">3 min (récap)</option></select><span class="msg" id="dnote"></span></div>
 <label>Style</label><div><span class="seg" id="sstyle"></span> <span class="msg" id="stnote"></span></div>
 <label>Son</label><div class="row"><select id="son" style="max-width:340px"></select><button class="sec s" onclick="ajouterSon()">Ajouter des sons…</button><button class="sec s" onclick="api('/api/ouvrir_sons')">Dossier des sons</button></div>
 </div>
@@ -176,6 +186,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 <label class="chk"><input type="checkbox" id="hlogo" checked> Logo</label><button class="sec s" onclick="importerLogo()">Importer mon logo…</button></div>
 <label class="l">Accroche (2,5 premières secondes, gros texte)</label>
 <input type="text" id="hacc" maxlength="120" placeholder="ex. POV : t'étais au …"><div class="chips" id="cacc"></div>
+<label class="chk" id="htitb" style="display:none;margin-top:10px"><input type="checkbox" id="htit" checked> Noms des events en surimpression (récap)</label>
 <label class="l">Ligne de l'event (en bas, tout le long)</label><input type="text" id="hlig" maxlength="80">
 <label class="l">Fin de la vidéo</label><div><span class="seg" id="hfinm"></span></div>
 <div id="bcarton"><input type="text" id="hfint" maxlength="80" style="margin-top:8px" onchange="reg('fin_texte',this.value)" placeholder="Texte du carton"></div>
@@ -216,14 +227,50 @@ function dessinerReglages(){
   $('dnote').textContent=+$('duree').value>30?'montage en parties qui racontent la soirée':'';
 }
 $('duree').onchange=dessinerReglages;
-async function charger(){
-  const ev=await api('/api/events'); const g=$('events'); g.innerHTML='';
-  if(!ev.length){g.innerHTML='<div class="empty">Aucun event trouvé. Branche ton disque ou clique « Choisir un autre dossier ».</div>'}
-  ev.forEach(e=>{const d=document.createElement('div');d.className='ev'+(sel===e.chemin?' sel':'');
-    d.innerHTML=`<div class=n>${e.nom}</div><div class=m>${e.disque} · ${e.rushs} rushs</div>`;
-    d.onclick=()=>{if(sel!==e.chemin){sel=e.chemin;RUSHS=[];RPK=-1;$('rp').style.display='none';$('tri').style.display='none';$('vhd').innerHTML='';$('vap').innerHTML='';chargerPlan()}charger();majBouton()};g.appendChild(d)});
+let EVS=[], MODE='event', FTYPE='event', RSEL=null, RECAP_EVS=null;
+const MOISC=['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
+const fdate=d=>d?(+d.slice(8,10))+' '+MOISC[+d.slice(5,7)-1]:'';
+async function charger(frais){
+  EVS=await api('/api/events'+(frais?'?frais=1':''));
+  const ans=[...new Set(EVS.map(e=>e.annee||'?'))].sort().reverse(); const cur=$('fannee').value;
+  $('fannee').innerHTML='<option value="">Toutes les années</option>'+ans.map(a=>`<option value="${a}">${a==='?'?'Sans date':a}</option>`).join('');
+  $('fannee').value=ans.includes(cur)?cur:(cur===''&&$('fannee').dataset.init?'':(ans[0]||'')); $('fannee').dataset.init=1;
+  dessinerEvents();
 }
-async function choisir(){const r=await api('/api/choisir'); if(r.chemin){sel=r.chemin.replace(/\/$/,'');charger();chargerPlan();majBouton()}}
+function visibles(){const an=$('fannee').value;return EVS.filter(e=>(!an||(e.annee||'?')===an)&&(FTYPE==='tous'||e.type===FTYPE))}
+function dessinerEvents(){
+  seg('smode',[['event','Un event'],['recap',"Récap"]],MODE,m=>{MODE=m;RSEL=null;if(m==='recap'&&+$('duree').value<45){$('duree').value='60';dessinerReglages()}dessinerEvents();majBouton()});
+  seg('ftype',[['event','Events'],['perso','Perso'],['tous','Tout']],FTYPE,t=>{FTYPE=t;RSEL=null;dessinerEvents()});
+  const L=visibles(), g=$('events'); g.innerHTML='';
+  if(MODE==='recap'&&!RSEL)RSEL=new Set(L.filter(e=>e.analyse).map(e=>e.chemin));
+  if(!EVS.length){g.innerHTML='<div class="empty">Aucun event trouvé. Branche ton disque ou clique « Ajouter un dossier ».</div>'}
+  else if(!L.length){g.innerHTML='<div class="empty">Rien dans ce filtre.</div>'}
+  let annee=null, grid=null;
+  L.forEach(e=>{
+    if((e.annee||'?')!==annee){annee=e.annee||'?';const h=document.createElement('div');h.className='an';h.textContent=annee==='?'?'SANS DATE':annee;g.appendChild(h);grid=document.createElement('div');grid.className='grid';g.appendChild(grid)}
+    const d=document.createElement('div'); const on=MODE==='recap'&&RSEL.has(e.chemin);
+    d.className='ev'+(MODE==='event'&&sel===e.chemin?' sel':'')+(on?' coche':'');
+    const cnt=[e.rushs+' rushs', e.photos?e.photos+' photos':'', e.panos?e.panos+' panos':''].filter(x=>x).join(' · ');
+    d.innerHTML=(MODE==='recap'?`<input type=checkbox class=cb ${on?'checked':''}>`:'')+(e.groupe?`<div class=g>${e.groupe} ›</div>`:'')+`<div class=n>${e.nom}</div>
+      <div class=m>${fdate(e.date)}${e.date?' · ':''}${cnt}</div>
+      <div class=b>${e.analyse?'<span class=ok>✓ analysé</span>':'<span>à analyser</span>'}${e.reels?`<span>${e.reels} Reel(s)</span>`:''}${e.sans_proxy?`<span class=w title="Pas de proxy .LRF : l'analyse lit les gros fichiers, c'est lent">⚠ ${e.sans_proxy} sans proxy</span>`:''}
+      <a onclick="event.stopPropagation();typer('${enc(e.chemin)}','${e.type==='perso'?'event':'perso'}')">${e.type==='perso'?'→ Events':'→ Perso'}</a></div>`;
+    d.onclick=()=>{
+      if(MODE==='recap'){RSEL.has(e.chemin)?RSEL.delete(e.chemin):RSEL.add(e.chemin);dessinerEvents();return}
+      if(sel!==e.chemin){sel=e.chemin;RUSHS=[];RPK=-1;$('rp').style.display='none';$('tri').style.display='none';$('vhd').innerHTML='';$('vap').innerHTML='';chargerPlan()}dessinerEvents();majBouton()};
+    grid.appendChild(d)});
+  const todo=L.filter(e=>!e.analyse);
+  $('blot').style.display=todo.length?'inline-block':'none'; $('blot').textContent=`Analyser tout (${todo.length} event${todo.length>1?'s':''})`;
+  $('evinfo').textContent=L.length?`${L.length} event(s)`+(todo.length?` · ${todo.length} à analyser (le bouton en bas lance tout, idéal la nuit, sur secteur)`:' · tous analysés'):'';
+  $('recapbox').style.display=MODE==='recap'?'block':'none';
+  if(MODE==='recap'){if(!$('rnom').value)$('rnom').value='Récap '+($('fannee').value||new Date().getFullYear());
+    const n=L.filter(e=>RSEL.has(e.chemin)).length; $('rinfo').textContent=n+' event(s) coché(s)'}
+  $('go').textContent=MODE==='recap'?'Préparer le récap':'Préparer le montage';
+}
+async function typer(ch,t){await api(`/api/event_type?event=${ch}&type=${t}`);RSEL=null;charger()}
+async function analyserTout(){const todo=visibles().filter(e=>!e.analyse).map(e=>e.chemin);
+  const r=await api('/api/lot?events='+enc(JSON.stringify(todo))); if(!r.ok){alert(r.erreur);return} poll()}
+async function choisir(){const r=await api('/api/choisir'); if(r.chemin){await charger(1); const c=r.chemin.replace(/\/$/,''); if(EVS.some(e=>e.chemin===c)){sel=c;chargerPlan();majBouton();dessinerEvents()}}}
 function dessinerSons(){
   const s=$('son'); const o=[['',"Musique de l'event"]]; if(SONS.length>1)o.push(['tous','Un son différent à chaque proposition']);
   SONS.forEach(x=>o.push([x.chemin,'♪ '+x.nom]));
@@ -232,9 +279,17 @@ function dessinerSons(){
 async function chargerSons(){const r=await api('/api/sons');SONS=r.sons;if(son&&son!=='tous'&&!SONS.find(x=>x.chemin===son))son='';dessinerSons()}
 async function ajouterSon(){const r=await api('/api/ajouter_son');SONS=r.sons;dessinerSons()}
 function occupe(){return etat==='travail'||etat==='installation'}
-function majBouton(){$('go').disabled=!sel||occupe()||FILEON;$('bhd').disabled=occupe()||FILEON;$('bap').disabled=occupe();$('bfile').disabled=occupe();$('btri').disabled=!sel||occupe()||FILEON}
+function majBouton(){$('go').disabled=!sel||occupe()||FILEON;$('bhd').disabled=occupe()||FILEON;$('bap').disabled=occupe();$('bfile').disabled=occupe();$('btri').disabled=!sel||occupe()||FILEON||MODE==='recap';if(MODE==='recap')$('go').disabled=occupe()||FILEON}
 async function preparer(autre){
   const v=autre&&PLAN?PLAN.variante+1:0;
+  if((MODE==='recap'&&!autre)||(autre&&PLAN&&PLAN.recap&&PLAN.recap.length)){
+    let evs=autre?RECAP_EVS:visibles().filter(e=>RSEL.has(e.chemin)).map(e=>e.chemin);
+    if(autre&&!evs){const rr=await api('/api/recaps');const m=rr.recaps.find(x=>x.dossier===sel);evs=m&&m.events}
+    if(!evs||evs.length<2){alert('Coche au moins 2 events pour le récap.');return}
+    const nom=autre?sel.split('/').pop():$('rnom').value;
+    const q=new URLSearchParams({events:JSON.stringify(evs),nom,duree:$('duree').value,style,son,variante:v,format:fmt});
+    const r=await api('/api/recap?'+q); if(!r.ok){alert(r.erreur);return} RECAP_EVS=evs; sel=r.dossier; $('vhd').innerHTML='';$('vap').innerHTML='';poll(); return;
+  }
   const q=new URLSearchParams({event:sel,duree:$('duree').value,style,son,variante:v,format:fmt});
   const r=await api('/api/preparer?'+q); if(!r.ok){alert(r.erreur);return} $('vhd').innerHTML='';$('vap').innerHTML='';poll();
 }
@@ -243,11 +298,13 @@ function vcls(){return PLAN&&PLAN.format==='16:9'?'vh':'vv'}
 function dessinerPlan(){
   if(!PLAN){$('plan').style.display='none';return}
   $('plan').style.display='block';
-  $('ptitre').textContent=PLAN.nom+' · '+dur(PLAN.duree)+' · '+PLAN.format;
+  $('ptitre').textContent=(PLAN.recap&&PLAN.recap.length?sel.split('/').pop():PLAN.nom)+' · '+dur(PLAN.duree)+' · '+PLAN.format;
   $('pinfo').textContent=`proposition ${PLAN.variante+1} · ${PLAN.plans.length} plans${PLAN.parties>1?' en '+PLAN.parties+' parties':''} · ${Math.round(PLAN.bpm)} BPM · `+(PLAN.son?'♪ '+PLAN.son:"musique de l'event");
   const sb=$('sb'); sb.innerHTML=''; sb.className='sb '+(PLAN.format==='16:9'?'v169':'v916');
   PLAN.plans.forEach((p,k)=>{
-    if(PLAN.parties>1&&(k===0||PLAN.plans[k-1].partie!==p.partie)){const m=document.createElement('div');m.className='part';m.textContent='Partie '+(p.partie+1);sb.appendChild(m)}
+    const T=PLAN.titres||[], ti=x=>{let j=-1;T.forEach((t,i)=>{if(t.t<=x.a+0.01)j=i});return j};
+    if(T.length){if(k===0||ti(PLAN.plans[k-1])!==ti(p)){const m=document.createElement('div');m.className='part';m.textContent=(T[ti(p)]||{}).texte||'';sb.appendChild(m)}}
+    else if(PLAN.parties>1&&(k===0||PLAN.plans[k-1].partie!==p.partie)){const m=document.createElement('div');m.className='part';m.textContent='Partie '+(p.partie+1);sb.appendChild(m)}
     const d=document.createElement('div');d.className='case '+p.type+(p.favori?' fav':'');
     const lab=p.type==='sync'?'drop':(p.type==='ralenti'?'ralenti':(p.mode==='plein'?'':p.mode));
     d.innerHTML=`<img src="/api/image?p=${enc(p.vignette)}"><div class=t>${k+1}. ${(p.b-p.a).toFixed(1)} s</div><div>${lab}&nbsp;</div>
@@ -419,6 +476,7 @@ async function ouvrirFiche(id){
   $('fvid').src='/api/video?p='+enc(e.chemin_habille||e.chemin)+'&t='+Date.now();
   $('fver').textContent=e.chemin_habille?'Version habillée (l\'originale est gardée à côté).':'Version brute, pas encore habillée.';
   const h=e.habillage||{}, p=e.post||{}, s=e.statut||{};
+  $('htitb').style.display=(e.titres&&e.titres.length)?'inline-flex':'none';
   $('fin').checked=!!s.insta; $('ftk').checked=!!s.tiktok;
   $('hacc').value=h.accroche||''; $('hlig').value=h.ligne||(e.event+' · '+R.ville); $('hfint').value=h.fin_texte||R.fin_texte;
   FINM=h.fin_mode||(h.fin===false?'rien':(R.fin_mode||'carton')); SIGST=h.sig_style||R.sig_style||'video'; $('hsig').value=h.sig_mot||R.sig_mot||'';
@@ -437,7 +495,7 @@ function dessinerFin(){
 }
 async function importerPolice(){const r=await api('/api/police_importer'); if(r.ok)$('hpol').textContent='Police : '+r.nom}
 async function habiller(){
-  const q=new URLSearchParams({id:FID,logo:$('hlogo').checked?'1':'0',accroche:$('hacc').value,ligne:$('hlig').value,fin:FINM,fin_texte:$('hfint').value,sig_mot:$('hsig').value,sig_style:SIGST});
+  const q=new URLSearchParams({id:FID,logo:$('hlogo').checked?'1':'0',accroche:$('hacc').value,ligne:$('hlig').value,fin:FINM,fin_texte:$('hfint').value,sig_mot:$('hsig').value,sig_style:SIGST,titres:$('htit').checked?'1':'0'});
   const r=await api('/api/habiller?'+q); if(!r.ok){alert(r.erreur);return} $('hmsg').textContent='Habillage en cours…'; poll();
 }
 async function copier(){const t=$('pleg').value+'\n\n'+$('ptag').value; maj('legende',$('pleg').value); maj('hashtags',$('ptag').value);
@@ -482,10 +540,11 @@ async function poll1(){
   etat=s.etape; tache=s.tache; $('ver').innerHTML='v'+s.version+'<br>'+s.code+(s.maj?' · '+s.maj:'');
   $('install').style.display=s.etape==='installation'?'block':'none';
   if(s.etape==='installation'){$('ibar').style.width=(s.progress*100)+'%';$('imsg').textContent=s.message}
-  const T={tri:'Tri des moments',import:'Import de la carte',preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
+  const T={lot:'Analyse de tous les events',tri:'Tri des moments',import:'Import de la carte',preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
   const show=s.etape==='travail'||s.etape==='erreur';
   $('job').style.display=show?'block':'none';
   if(show){$('jtitre').textContent=(T[s.tache]||'')+' · '+s.event.split('/').pop().replace('.json','');
+    $('bstop').style.display=s.tache==='lot'&&s.etape==='travail'?'inline-block':'none';
     $('bar').style.width=(s.progress*100)+'%'; $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':s.message}
   if(IMPORTING&&(s.tache==='preparer'||(s.tache==='import'&&s.etape==='fini'))&&s.event.startsWith('/')&&sel!==s.event){sel=s.event;charger()}
   if(IMPORTING&&(s.etape==='erreur'||(s.etape==='fini'&&(s.tache==='preparer'||(s.tache==='import'&&s.resultat&&!s.resultat.analyser))))){IMPORTING=false;CARTE_OUVERTE='';setTimeout(chargerCartes,500)}
@@ -496,6 +555,7 @@ async function poll1(){
     if(s.tache==='hd'&&!FILEON&&s.resultat&&s.resultat.reel&&s.event===sel){const R=s.resultat;
       $('vhd').innerHTML=`<div><video class=${vcls()} controls src="/api/video?p=${enc(R.reel)}"></video><div class=msg>HD prêt</div>
        <div class=row style="margin-top:8px"><button onclick='valider(${JSON.stringify(R.reel)})'>Valider</button><button class="sec s" onclick='ouvrir(${JSON.stringify(R.reel)},1)'>Finder</button></div></div>`}
+    if(s.tache==='lot'){charger(1);$('bstop').textContent="Arrêter après l'event en cours"}
     if(s.tache==='tri'&&s.event===sel){const r=await api('/api/tri?event='+enc(sel)); TRI=r.items||[]; dessinerTri()}
     if(s.tache==='habiller'&&s.resultat){$('hmsg').textContent='Habillé ✓';await chargerLib(); if(FID===s.resultat.id)ouvrirFiche(FID)}
   }

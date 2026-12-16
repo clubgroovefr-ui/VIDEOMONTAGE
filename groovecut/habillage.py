@@ -59,11 +59,11 @@ def _wrap(draw, text: str, font, max_w: int) -> list:
     return lines
 
 
-def _text(img, text: str, size: int, y_center: int, max_w: int, stroke: int = 6) -> None:
+def _text(img, text: str, size: int, y_center: int, max_w: int, stroke: int = 6, police: str = "") -> None:
     """Texte centré dans la zone sûre, blanc avec contour noir (lisible sur tout fond)."""
     from PIL import ImageDraw
     d = ImageDraw.Draw(img)
-    font = _font(size)
+    font = _police(police, size) if police else _font(size)
     lines = _wrap(d, text, font, max_w)
     lh = int(size * 1.15)
     y = y_center - lh * len(lines) // 2
@@ -113,6 +113,15 @@ def overlays(cfg: dict, folder: Path) -> dict:
             _text(end, cfg["fin_texte"], 58, int(H * 0.615) if H > W else int(H * 0.78), max_w, stroke=5)
         out["end"] = folder / "end.png"
         end.save(out["end"])
+    # récap : le nom de chaque event quand ses images arrivent
+    for i, t in enumerate(cfg.get("titres") or []):
+        im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+        y = int(H * 0.60) if H > W else int(H * 0.70)
+        _text(im, (t.get("texte") or "").upper(), 132 if H > W else 100, y, max_w, stroke=7, police=cfg.get("sig_police", ""))
+        if t.get("sous"):
+            _text(im, t["sous"], 50, y + (112 if H > W else 92), max_w, stroke=5)
+        out[f"titre{i}"] = folder / f"titre{i}.png"
+        im.save(out[f"titre{i}"])
     return out
 
 
@@ -244,6 +253,16 @@ def habiller(src: str, dst: str, cfg: dict) -> str:
             chain.append(f"{e}format=rgba,fade=t=in:st={t_end:.3f}:d=0.3:alpha=1[en]")
             chain.append(f"[v3][en]overlay=0:0:enable='gte(t,{t_end:.3f})'[v4]")
             last = "[v4]"
+        for i, t in enumerate(cfg.get("titres") or []):
+            t0 = float(t.get("t", 0)) + (hook_d if "hook" in ov and float(t.get("t", 0)) < hook_d else 0.0)
+            d = 1.9
+            if f"titre{i}" not in ov or t0 + 0.6 > t_end:
+                continue
+            ti = img(ov[f"titre{i}"])
+            chain.append(f"{ti}format=rgba,fade=t=in:st={t0:.2f}:d=0.25:alpha=1,"
+                         f"fade=t=out:st={t0 + d - 0.35:.2f}:d=0.35:alpha=1[ti{i}]")
+            chain.append(f"{last}[ti{i}]overlay=0:0:enable='between(t,{t0:.2f},{t0 + d:.2f})'[vt{i}]")
+            last = f"[vt{i}]"
         if sig:
             nfr = signature_masques(cfg["sig_mot"], cfg.get("sig_police", ""), end_d, tmp / "sig")
             args.extend(["-framerate", "30", "-i", str(tmp / "sig" / "m_%04d.png")])

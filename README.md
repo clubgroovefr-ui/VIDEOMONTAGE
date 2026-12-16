@@ -88,6 +88,11 @@ L'analyse est mise en cache : relancer avec d'autres réglages est instantané.
 - `groovecut bande <plan.json> <rush>` : une image par seconde d'un rush (images clés du proxy) avec l'intensité seconde par seconde.
 - `groovecut remplacer <plan.json> <case> <rush> <t> [--exact]` : met ce moment dans la case ; la durée reste celle de la case (donc en rythme), la fenêtre est cherchée à ±1,5 s pour coller à l'énergie, puis le geste est calé sur les temps.
 
+## Dossier rangé par event et récap de l'année (v0.16)
+
+- L'app lit un dossier général (ex. `VIDEO CAM`) : chaque sous-dossier avec des vidéos est un event ; les sous-dossiers caméra (Pocket3_A, Insta360, 01_Rushes, HQ, PROXY…) sont fusionnés avec leur event ; les autres sous-dossiers (ex. `NANNA/COM`) sont des sous-events ; les dossiers de projet (exports, Premiere, audio…) sont ignorés (`groovecut/rangement.py`).
+- `groovecut recap <dossier> --events E1 E2 … [--son …] [--duree 60]` : un bloc de plans par event, dans l'ordre de l'année, ★ en priorité ; sans morceau, chaque event garde son propre drop. Le plan garde `titres` (nom + mois de chaque event) pour l'habillage.
+
 ## Pipeline complet (cible)
 
 1. **Ranger** — arborescence fixe par event (voir `config/event-structure.md`).

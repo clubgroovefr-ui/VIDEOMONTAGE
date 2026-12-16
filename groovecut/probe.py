@@ -95,7 +95,9 @@ def scan(folder: Path, skipped: Optional[list] = None) -> List[Clip]:
     folder = Path(folder)
     skipped = skipped if skipped is not None else []
     proxies, hqs = {}, {}
-    files = folder.iterdir() if is_disk_root(folder) else folder.rglob("*")
+    # dossier de l'event + ses sous-dossiers caméra (Pocket3_A, Insta360…) ; un sous-event (ex. COM) est à part
+    from .rangement import fichiers_event
+    files = folder.iterdir() if is_disk_root(folder) else fichiers_event(folder)
     for p in sorted(files):
         try:
             if not p.is_file() or p.name.startswith("."):
