@@ -40,7 +40,7 @@ def _analyze_all(clips, cache, verbose=False):
         if verbose:
             print(f"  [{i}/{len(clips)}] analyse {c.analysis_path.name} ({c.duration / 60:.1f} min)…", flush=True)
         try:
-            feats[c.name] = an.analyze(c, cache)
+            feats[c.name] = an.analyze(c, cache, prog=(lambda p: print(f"    progression {p} %", flush=True)) if verbose else None)
             ok.append(c)
         except Exception as e:  # noqa: BLE001  fichier abîmé au milieu : on continue sans lui
             print(f"Ignoré : {c.analysis_path.name} (lecture impossible pendant l'analyse : {str(e)[:80]})", flush=True)

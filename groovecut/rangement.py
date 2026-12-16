@@ -19,7 +19,7 @@ PHOTO = {".jpg", ".jpeg", ".heic", ".dng", ".png"}
 _CAM = re.compile(r"^(\d+[ _.-]*)?(rush|vid|cam|pocket|osmo|insta|gopro|dji|dcim|hq|proxy|proxie|proxys|clip|\d{3}media)", re.I)
 _SEUL = re.compile(r"^([a-d]|\d+|cam[ _-]?[a-d0-9])$", re.I)
 _IGNORE = re.compile(r"^(\d+[ _.-]*)?(project|projet|export|asset|audio|music|musique|render|rendu|graphi|gfx|premiere|"
-                     r"adobe|after|davinci|resolve|capcut|final ?cut|lut|doc|groovecut)", re.I)
+                     r"adobe|after|davinci|resolve|capcut|final|lut|doc|groovecut|montage|edit|livrable|master|backup|sauvegarde)", re.I)
 _DJI_DATE = re.compile(r"(?:DJI|PANO|IMG|VID|LRV)_(\d{4})(\d{2})(\d{2})")
 _PERSO = re.compile(r"perso|vacance|voyage|holiday|famille|week-?end", re.I)
 

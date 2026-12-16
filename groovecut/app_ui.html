@@ -84,7 +84,7 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 <main>
 <div id="install" class="panel" style="display:none"><b>Première installation</b> (une seule fois, quelques minutes)
 <div class="bar"><i id="ibar"></i></div><div class="msg" id="imsg"></div></div>
-<div id="job" class="panel"><div class="row" style="justify-content:space-between"><b id="jtitre"></b><span class="row"><span class="msg" id="jmsg"></span><button class="sec s" id="bstop" style="display:none" onclick="api('/api/lot?action=arreter');this.textContent='Arrêt après l\'event en cours…'">Arrêter après l'event en cours</button></span></div><div class="bar"><i id="bar"></i></div></div>
+<div id="job" class="panel"><div class="row" style="justify-content:space-between"><b id="jtitre"></b><span class="row"><span class="msg" id="jmsg"></span><button class="sec s" id="bstop" style="display:none" onclick="api('/api/lot?action=arreter');this.textContent='Arrêt après l\'event en cours…'">Arrêter après l'event en cours</button><button class="sec s" id="bstop2" style="display:none" onclick="api('/api/lot?action=maintenant');this.textContent='Arrêt…'">Arrêter maintenant</button></span></div><div class="bar"><i id="bar"></i></div></div>
 
 <!-- ============ CRÉER ============ -->
 <section id="creer" class="tab on">
@@ -237,10 +237,10 @@ async function charger(frais){
   $('fannee').value=ans.includes(cur)?cur:(cur===''&&$('fannee').dataset.init?'':(ans[0]||'')); $('fannee').dataset.init=1;
   dessinerEvents();
 }
-function visibles(){const an=$('fannee').value;return EVS.filter(e=>(!an||(e.annee||'?')===an)&&(FTYPE==='tous'||e.type===FTYPE))}
+function visibles(){const an=$('fannee').value;return EVS.filter(e=>(!an||(e.annee||'?')===an)&&(FTYPE==='tous'?e.type!=='cache':e.type===FTYPE))}
 function dessinerEvents(){
   seg('smode',[['event','Un event'],['recap',"Récap"]],MODE,m=>{MODE=m;RSEL=null;if(m==='recap'&&+$('duree').value<45){$('duree').value='60';dessinerReglages()}dessinerEvents();majBouton()});
-  seg('ftype',[['event','Events'],['perso','Perso'],['tous','Tout']],FTYPE,t=>{FTYPE=t;RSEL=null;dessinerEvents()});
+  seg('ftype',[['event','Events'],['perso','Perso'],['tous','Tout'],['cache','Masqués']],FTYPE,t=>{FTYPE=t;RSEL=null;dessinerEvents()});
   const L=visibles(), g=$('events'); g.innerHTML='';
   if(MODE==='recap'&&!RSEL)RSEL=new Set(L.filter(e=>e.analyse).map(e=>e.chemin));
   if(!EVS.length){g.innerHTML='<div class="empty">Aucun event trouvé. Branche ton disque ou clique « Ajouter un dossier ».</div>'}
@@ -254,14 +254,16 @@ function dessinerEvents(){
     d.innerHTML=(MODE==='recap'?`<input type=checkbox class=cb ${on?'checked':''}>`:'')+(e.groupe?`<div class=g>${e.groupe} ›</div>`:'')+`<div class=n>${e.nom}</div>
       <div class=m>${fdate(e.date)}${e.date?' · ':''}${cnt}</div>
       <div class=b>${e.analyse?'<span class=ok>✓ analysé</span>':'<span>à analyser</span>'}${e.reels?`<span>${e.reels} Reel(s)</span>`:''}${e.sans_proxy?`<span class=w title="Pas de proxy .LRF : l'analyse lit les gros fichiers, c'est lent">⚠ ${e.sans_proxy} sans proxy</span>`:''}
-      <a onclick="event.stopPropagation();typer('${enc(e.chemin)}','${e.type==='perso'?'event':'perso'}')">${e.type==='perso'?'→ Events':'→ Perso'}</a></div>`;
+      <a onclick="event.stopPropagation();typer('${enc(e.chemin)}','${e.type==='cache'?'event':'cache'}')">${e.type==='cache'?'Afficher':'Masquer'}</a>${e.type==='cache'?'':`<a style="margin-left:8px" onclick="event.stopPropagation();typer('${enc(e.chemin)}','${e.type==='perso'?'event':'perso'}')">${e.type==='perso'?'→ Events':'→ Perso'}</a>`}</div>`;
     d.onclick=()=>{
       if(MODE==='recap'){RSEL.has(e.chemin)?RSEL.delete(e.chemin):RSEL.add(e.chemin);dessinerEvents();return}
       if(sel!==e.chemin){sel=e.chemin;RUSHS=[];RPK=-1;$('rp').style.display='none';$('tri').style.display='none';$('vhd').innerHTML='';$('vap').innerHTML='';chargerPlan()}dessinerEvents();majBouton()};
     grid.appendChild(d)});
   const todo=L.filter(e=>!e.analyse);
   $('blot').style.display=todo.length?'inline-block':'none'; $('blot').textContent=`Analyser tout (${todo.length} event${todo.length>1?'s':''})`;
-  $('evinfo').textContent=L.length?`${L.length} event(s)`+(todo.length?` · ${todo.length} à analyser (le bouton en bas lance tout, idéal la nuit, sur secteur)`:' · tous analysés'):'';
+  const lents=todo.filter(e=>e.sans_proxy).length;
+  $('evinfo').textContent=L.length?`${L.length} event(s)`+(todo.length?` · ${todo.length} à analyser (le bouton en bas lance tout, idéal la nuit, sur secteur)`+(lents?` · dont ${lents} sans proxy : très lents, analysés en dernier`:''):' · tous analysés'):'';
+  if(FTYPE==='cache')$('evinfo').textContent='Events masqués : ni listés, ni analysés, ni dans les récaps. « Afficher » pour les remettre.';
   $('recapbox').style.display=MODE==='recap'?'block':'none';
   if(MODE==='recap'){if(!$('rnom').value)$('rnom').value='Récap '+($('fannee').value||new Date().getFullYear());
     const n=L.filter(e=>RSEL.has(e.chemin)).length; $('rinfo').textContent=n+' event(s) coché(s)'}
@@ -544,7 +546,7 @@ async function poll1(){
   const show=s.etape==='travail'||s.etape==='erreur';
   $('job').style.display=show?'block':'none';
   if(show){$('jtitre').textContent=(T[s.tache]||'')+' · '+s.event.split('/').pop().replace('.json','');
-    $('bstop').style.display=s.tache==='lot'&&s.etape==='travail'?'inline-block':'none';
+    $('bstop').style.display=$('bstop2').style.display=s.tache==='lot'&&s.etape==='travail'?'inline-block':'none';
     $('bar').style.width=(s.progress*100)+'%'; $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':s.message}
   if(IMPORTING&&(s.tache==='preparer'||(s.tache==='import'&&s.etape==='fini'))&&s.event.startsWith('/')&&sel!==s.event){sel=s.event;charger()}
   if(IMPORTING&&(s.etape==='erreur'||(s.etape==='fini'&&(s.tache==='preparer'||(s.tache==='import'&&s.resultat&&!s.resultat.analyser))))){IMPORTING=false;CARTE_OUVERTE='';setTimeout(chargerCartes,500)}
@@ -555,7 +557,7 @@ async function poll1(){
     if(s.tache==='hd'&&!FILEON&&s.resultat&&s.resultat.reel&&s.event===sel){const R=s.resultat;
       $('vhd').innerHTML=`<div><video class=${vcls()} controls src="/api/video?p=${enc(R.reel)}"></video><div class=msg>HD prêt</div>
        <div class=row style="margin-top:8px"><button onclick='valider(${JSON.stringify(R.reel)})'>Valider</button><button class="sec s" onclick='ouvrir(${JSON.stringify(R.reel)},1)'>Finder</button></div></div>`}
-    if(s.tache==='lot'){charger(1);$('bstop').textContent="Arrêter après l'event en cours"}
+    if(s.tache==='lot'){charger(1);$('bstop').textContent="Arrêter après l'event en cours";$('bstop2').textContent='Arrêter maintenant'}
     if(s.tache==='tri'&&s.event===sel){const r=await api('/api/tri?event='+enc(sel)); TRI=r.items||[]; dessinerTri()}
     if(s.tache==='habiller'&&s.resultat){$('hmsg').textContent='Habillé ✓';await chargerLib(); if(FID===s.resultat.id)ouvrirFiche(FID)}
   }

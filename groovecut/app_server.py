@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.16.0"
+VERSION = "0.16.1"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -295,6 +295,7 @@ def _gc(*args, on_line=None) -> None:
     """Lance une commande groovecut dans l'environnement installé ; lève une erreur lisible si elle échoue."""
     p = subprocess.Popen([str(VENV / "bin" / "python"), "-m", "groovecut"] + [str(a) for a in args],
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=_env())
+    EN_COURS["proc"] = p
     lines = []
     for line in p.stdout:
         line = line.rstrip()
@@ -306,6 +307,9 @@ def _gc(*args, on_line=None) -> None:
     if p.wait() != 0:
         msg = [x for x in lines if "Error" not in x[:6]][-3:] or lines[-3:]
         raise RuntimeError(" / ".join(x.strip() for x in msg))
+
+
+EN_COURS = {"proc": None}
 
 
 def plan_path(event: str) -> Path:
@@ -353,14 +357,21 @@ def run_preparer(event: str, duree: float, style: str, son: str, variante: int, 
         if not _analyse_a_jour(Path(event)):
             log("Analyse des rushs…")
 
+            cur = {"k": 1, "n": 1}
+
             def prog(line):
                 if noter(line):
                     return
                 m = re.search(r"\[(\d+)/(\d+)\]", line)
                 if m:
                     k, n = int(m.group(1)), int(m.group(2))
+                    cur.update(k=k, n=n)
                     STATE["progress"] = base + (0.8 - base) * (k - 1) / max(1, n)
                     log(f"Analyse {k}/{n}")
+                m = re.search(r"progression (\d+) %", line)
+                if m:
+                    STATE["progress"] = base + (0.8 - base) * (cur["k"] - 1 + int(m.group(1)) / 100) / max(1, cur["n"])
+                    log(f"Analyse {cur['k']}/{cur['n']} · {m.group(1)} %")
             _gc("extraits", event, on_line=prog)
         STATE["progress"] = max(STATE["progress"], 0.8)
         log("Préparation du storyboard…")
@@ -395,6 +406,14 @@ def run_lot(events: list) -> None:
     caf = _cafe()
     LOT["stop"] = False
     faits, rates = 0, []
+    from groovecut import rangement
+    lents = {}
+    for ev in events:
+        try:
+            lents[ev] = rangement.resume(Path(ev))["sans_proxy"]
+        except OSError:
+            lents[ev] = 0
+    events = sorted(events, key=lambda e: lents[e] > 0)  # sans proxy (lents) à la fin
     try:
         with LOCK:
             STATE.update(etape="travail", tache="lot", progress=0.0, event=f"{len(events)} events", resultat=None,
@@ -408,17 +427,27 @@ def run_lot(events: list) -> None:
                 break
             nom = Path(ev).name
 
-            def prog(line, i=i, nom=nom):
+            cur = {"k": 1, "t": 1}
+
+            def prog(line, i=i, nom=nom, cur=cur):
                 m = re.search(r"\[(\d+)/(\d+)\]", line)
                 if m:
-                    k, t = int(m.group(1)), int(m.group(2))
-                    STATE["progress"] = (i + (k - 1) / max(1, t)) / n
-                    log(f"{nom} ({i + 1}/{n}) : rush {k}/{t}")
+                    cur.update(k=int(m.group(1)), t=int(m.group(2)))
+                    STATE["progress"] = (i + (cur["k"] - 1) / max(1, cur["t"])) / n
+                    log(f"{nom} ({i + 1}/{n}) : rush {cur['k']}/{cur['t']}" + (" · sans proxy, lent" if lents[ev] else ""))
+                m = re.search(r"progression (\d+) %", line)
+                if m:
+                    p = int(m.group(1)) / 100
+                    STATE["progress"] = (i + (cur["k"] - 1 + p) / max(1, cur["t"])) / n
+                    log(f"{nom} ({i + 1}/{n}) : rush {cur['k']}/{cur['t']} · {m.group(1)} %" + (" · sans proxy, lent" if lents[ev] else ""))
             log(f"{nom} ({i + 1}/{n})…")
             try:
                 _gc("extraits", ev, on_line=prog)
                 faits += 1
             except Exception as e:  # noqa: BLE001  un event raté n'arrête pas les autres
+                if LOT["stop"]:
+                    log("Analyse arrêtée (le rush en cours sera refait la prochaine fois).")
+                    break
                 rates.append(f"{nom} : {e}")
             _EV_CACHE["data"] = None
         with LOCK:
@@ -978,7 +1007,7 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/event_type":
             meta = meta_events()
             ch = q.get("event", "")
-            meta.setdefault(ch, {})["type"] = "perso" if q.get("type") == "perso" else "event"
+            meta.setdefault(ch, {})["type"] = q.get("type") if q.get("type") in ("perso", "cache") else "event"
             SUP.mkdir(parents=True, exist_ok=True)
             EVENTS_META.write_text(json.dumps(meta, ensure_ascii=False, indent=1), encoding="utf-8")
             _EV_CACHE["data"] = None
@@ -1032,8 +1061,13 @@ class Handler(BaseHTTPRequestHandler):
                     "16:9" if q.get("format") == "16:9" else "9:16")).start()
             self._json({"ok": True})
         elif u.path == "/api/lot":
-            if q.get("action") == "arreter":
+            if q.get("action") in ("arreter", "maintenant"):
                 LOT["stop"] = True
+                if q.get("action") == "maintenant" and STATE.get("tache") == "lot" and EN_COURS["proc"]:
+                    try:
+                        EN_COURS["proc"].terminate()  # ffmpeg s'arrête avec lui ; les rushs finis restent en cache
+                    except OSError:
+                        pass
                 return self._json({"ok": True})
             if QUEUE["marche"] or STATE["etape"] in ("travail", "installation"):
                 return self._json({"ok": False, "erreur": "un traitement est déjà en cours"}, 409)

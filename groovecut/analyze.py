@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 from typing import Dict
 
@@ -40,15 +41,18 @@ def _stream(cmd, chunk):
         proc.wait()
 
 
-def video_features(path: Path, n: int) -> Dict[str, np.ndarray]:
+def video_features(path: Path, n: int, prog=None, hw: bool = False) -> Dict[str, np.ndarray]:
     fsize = VW * VH * 3
-    cmd = ["ffmpeg", "-v", "error", "-i", str(path), "-an",
+    # gros fichier HQ sans proxy : décodage matériel du Mac (repli automatique sur le logiciel sinon)
+    acc = ["-hwaccel", "videotoolbox"] if hw and sys.platform == "darwin" else []
+    cmd = ["ffmpeg", "-v", "error", *acc, "-i", str(path), "-an",
            "-vf", f"fps={1 / HOP},scale={VW}:{VH},format=rgb24",
            "-f", "rawvideo", "-"]
     bright, sat, sharp, motion = [], [], [], []
     prev = None
     rest = b""
-    for buf in _stream(cmd, fsize * 256):
+    last_pct = -1
+    for buf in _stream(cmd, fsize * 32):
         buf = rest + buf
         k = len(buf) // fsize
         rest = buf[k * fsize:]
@@ -69,6 +73,13 @@ def video_features(path: Path, n: int) -> Dict[str, np.ndarray]:
             d = np.concatenate([[0.0], d])
         motion.extend(d)
         prev = gray[-1]
+        if prog:
+            pct = min(99, int(100 * len(bright) / max(1, n)))
+            if pct >= last_pct + 5:
+                last_pct = pct
+                prog(pct)
+    if hw and acc and len(bright) < 0.5 * n:  # le décodage matériel a échoué : on refait en logiciel
+        return video_features(path, n, prog, hw=False)
     out = {
         "luminosite": np.asarray(bright, np.float32),
         "couleur": np.asarray(sat, np.float32),
@@ -114,7 +125,7 @@ def _fit(v: np.ndarray, n: int) -> np.ndarray:
     return np.concatenate([v, np.full(n - len(v), pad, np.float32)])
 
 
-def analyze(clip: Clip, cache_dir: Path) -> Dict[str, np.ndarray]:
+def analyze(clip: Clip, cache_dir: Path, prog=None) -> Dict[str, np.ndarray]:
     """Analyse un clip, avec cache (une analyse déjà faite n'est pas refaite)."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     src = clip.analysis_path
@@ -125,7 +136,7 @@ def analyze(clip: Clip, cache_dir: Path) -> Dict[str, np.ndarray]:
         data = np.load(cache)
         return {k: data[k] for k in data.files}
     n = max(1, int(clip.duration / HOP))
-    feats = video_features(src, n)
+    feats = video_features(src, n, prog, hw=not clip.is_proxy and (clip.width or 0) * (clip.height or 0) > 2_100_000)
     feats.update(audio_features(src, n, clip.audio_channels > 0))
     np.savez_compressed(cache, **feats)
     meta.write_text(json.dumps(stamp))
