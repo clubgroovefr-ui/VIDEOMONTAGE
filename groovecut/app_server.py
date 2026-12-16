@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.17.3"
+VERSION = "0.17.4"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -1441,9 +1441,19 @@ class Handler(BaseHTTPRequestHandler):
             dst = gc / "plan" / "tous" / f"{re.sub(r'[^A-Za-z0-9_-]', '', clip)}_{int(st * 10)}_{int(d * 10)}.jpg"
             if not dst.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)
-                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{st:.2f}", "-t", f"{d:.2f}", "-i", src, "-map", "0:v:0",
-                                "-vf", f"fps={4 / d:.4f},scale=128:-2,tile=4x1", "-frames:v", "1", "-q:v", "5", str(dst)],
-                               env=_env(), check=False, timeout=60)
+                if src.lower().endswith(".lrf"):  # proxy léger : 4 images exactes, rapide
+                    cmd = ["ffmpeg", "-v", "error", "-y", "-ss", f"{st:.2f}", "-t", f"{d:.2f}", "-i", src, "-map", "0:v:0",
+                           "-vf", f"fps={4 / d:.4f},scale=128:-2,tile=4x1", "-frames:v", "1", "-q:v", "5", str(dst)]
+                else:  # gros fichier sans proxy (HEVC 4K…) : 4 images clés seulement, sinon c'est très lent
+                    cmd = ["ffmpeg", "-v", "error", "-y"]
+                    for j in range(4):
+                        cmd += ["-skip_frame", "nokey", "-ss", f"{st + d * j / 4:.2f}", "-i", src]
+                    cmd += ["-filter_complex", ";".join(f"[{j}:v:0]scale=128:72,setsar=1[v{j}]" for j in range(4))
+                            + ";[v0][v1][v2][v3]hstack=4", "-frames:v", "1", "-q:v", "5", str(dst)]
+                try:
+                    subprocess.run(cmd, env=_env(), check=False, timeout=40, capture_output=True)
+                except subprocess.TimeoutExpired:
+                    pass
             if not dst.exists():
                 return self._json({"erreur": "image impossible"}, 500)
             body = dst.read_bytes()

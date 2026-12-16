@@ -475,7 +475,10 @@ function dessinerTous(){
 }
 function imgSuivante(){  // 2 images à la fois, pour ne pas étouffer le Mac
   while(SN<2&&SQ.length){const el=SQ.shift(); SN++; const im=new Image();
-    im.onload=im.onerror=()=>{SN--; if(im.naturalWidth){el.style.backgroundImage=`url('${im.src}')`;el.classList.remove('sk')} imgSuivante()};
+    let fini=false; const libere=()=>{if(fini)return; fini=true; SN--; imgSuivante()};
+    const tm=setTimeout(libere,20000);  // une image trop lente ne bloque pas les suivantes
+    im.onload=im.onerror=()=>{clearTimeout(tm); if(im.naturalWidth){el.style.backgroundImage=`url('${im.src}')`;el.classList.remove('sk')}
+      else{el.classList.remove('sk');el.innerHTML='<div class=msg style="padding:30px 6px;text-align:center">image indisponible<br>(clic = utiliser quand même)</div>'} libere()};
     im.src=el.dataset.src}
 }
 async function chargerBande(){
