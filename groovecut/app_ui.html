@@ -140,7 +140,7 @@ button.charge{pointer-events:none;opacity:.75}button.charge::before{content:'';d
 <div id="rp" class="panel" style="display:none;background:#151515;border:1px solid #333;margin:4px 0 12px">
 <div class="row" style="justify-content:space-between"><div><b id="rptitre"></b> <span class="msg" id="rpinfo"></span></div>
 <div class="row"><span class="seg" id="rpmode"></span><button class="sec s" onclick="fermerRp()">Fermer</button></div></div>
-<div id="rpsug"><div class="cands" id="rpc"></div></div>
+<div id="rpsug"><div class="row" id="rptb" style="display:none;margin-top:10px"><span class=msg>Trier :</span><select id="rptri" onchange="dessinerTous()"><option value="compat">les plus compatibles avec ce moment du morceau</option><option value="soiree">dans l'ordre de la soirée</option><option value="fort">les plus forts visuellement</option></select><select id="rpcam" onchange="dessinerTous()"></select><label class=chk><input type=checkbox id="rpdeja" onchange="dessinerTous()"> montrer aussi les extraits déjà utilisés</label></div><div class="cands" id="rpc"></div></div>
 <div id="rptout" style="display:none"><div class="leg" style="margin-top:8px">Tous les rushs de l'event, dans l'ordre de la soirée, au moins une image toutes les 10 s (survole pour agrandir). Les images arrivent rush par rush (quelques secondes chacun la première fois, ensuite c'est instantané). Barre : <b style="color:var(--acc)">jaune</b> = ça bouge · <b style="color:#4da3ff">bleu</b> = déjà dans ce Reel · grisé = déjà posté. Clique sur l'image que tu as en tête.</div><div id="rpt"></div></div>
 <div id="rpbr" style="display:none">
 <div class="row" style="margin-top:10px"><select id="rprush" onchange="chargerBande()" style="max-width:340px"></select>
@@ -403,9 +403,10 @@ async function ouvrirRp(k){
   RPK=k; const p=PLAN.plans[k]; $('rp').style.display='block'; dessinerPlan();
   $('rptitre').textContent=`Remplacer le plan ${k+1} · ${(p.b-p.a).toFixed(1)} s`+(p.type==='sync'?' (drop)':p.type==='ralenti'?' (ralenti)':'');
   $('rpinfo').textContent='';
-  seg('rpmode',[['sug','Suggestions'],['tout',"Tout l'event"],['br','Un rush']],RPMODE,m=>{RPMODE=m;ouvrirRp(RPK)});
+  seg('rpmode',[['sug','Suggestions'],['tous','Tous les extraits'],['tout','Images des rushs']],RPMODE,m=>{RPMODE=m;ouvrirRp(RPK)});
+  $('rptb').style.display=RPMODE==='tous'?'flex':'none';
   $('rptout').style.display=RPMODE==='tout'?'block':'none';
-  $('rpsug').style.display=RPMODE==='sug'?'block':'none'; $('rpbr').style.display=RPMODE==='br'?'block':'none';
+  $('rpsug').style.display=RPMODE==='sug'||RPMODE==='tous'?'block':'none'; $('rpbr').style.display=RPMODE==='br'?'block':'none';
   if(RPMODE==='sug'){
     $('rpc').innerHTML=skMoments(8); enCours('rpinfo','recherche des extraits qui collent à ce moment du morceau…');
     const r=await api(`/api/candidats?event=${enc(sel)}&case=${k}`); if(RPK!==k)return;
@@ -415,6 +416,14 @@ async function ouvrirRp(k){
       <div class=strip style="background-image:url('/api/image?p=${enc(c.strip)}')"></div>
       <div style="margin-top:5px"><span class=cp>${pc(c.compat)}</span><b>Rush ${c.rush}</b> · ${Math.floor(c.start/60)}:${String(Math.floor(c.start%60)).padStart(2,'0')}</div>
       <div>${c.intensite} · ${c.raisons.join(', ')}</div></div>`).join(''):'<div class=msg>Aucun autre extrait libre pour cette case. Essaie « Parcourir un rush ».</div>';
+  } else if(RPMODE==='tous'){
+    $('rpc').innerHTML=skMoments(12); enCours('rpinfo',"liste de tous les extraits de l'event…");
+    const r=await api(`/api/candidats?tous=1&event=${enc(sel)}&case=${k}`); if(RPK!==k)return;
+    if(!r.ok){$('rpc').innerHTML='<div class=err>'+r.erreur+'</div>';$('rpinfo').textContent='';return}
+    TOUS=r.candidats; const cams=[...new Set(TOUS.map(c=>c.camera||''))];
+    $('rpcam').style.display=cams.length>1?'inline-block':'none';
+    $('rpcam').innerHTML='<option value="*">toutes les caméras</option>'+cams.map(c=>`<option value="${c}">${c||'Principale'}</option>`).join('');
+    dessinerTous();
   } else if(RPMODE==='tout'){ await planche(k);
   } else {
     if(!RUSHS.length){$('rpb').innerHTML=skBande(); const r=await api('/api/rushs?event='+enc(sel)); RUSHS=r.rushs}
@@ -445,6 +454,29 @@ async function suivantePlanche(k){
     const r=await api(`/api/bande?event=${enc(sel)}&clip=${enc(r0.clip)}`);
     el.innerHTML=r.ok?cadreBande(r,k,r0.clip,60):'<div class=err>'+r.erreur+'</div>'}}
   finally{PBUSY=false}
+}
+/* tous les extraits de l'event, présentés comme les suggestions ; images faites à la demande */
+let TOUS=[], SQ=[], SN=0, SOBS=null;
+const mn=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+function dessinerTous(){
+  const k=RPK, cam=$('rpcam').value||'*', dj=$('rpdeja').checked, tri=$('rptri').value;
+  let L=TOUS.filter(c=>(cam==='*'||(c.camera||'')===cam)&&(dj||!c.deja));
+  if(tri==='soiree')L=L.slice().sort((a,b)=>a.ordre-b.ordre||a.start-b.start); else if(tri==='fort')L=L.slice().sort((a,b)=>b.qualite-a.qualite); else L=L.slice().sort((a,b)=>b.rang-a.rang);
+  const nd=TOUS.filter(c=>c.deja).length;
+  $('rpinfo').textContent=`· ${L.length} extrait(s)`+(nd&&!dj?` (+${nd} déjà utilisés, masqués)`:'');
+  SQ=[]; if(SOBS)SOBS.disconnect();
+  $('rpc').innerHTML=L.length?L.map(c=>`<div class="mo${c.deja?' ban':''}" style="${c.deja?'opacity:.6':''}" onclick="remplacer(${k},'${c.clip}',${c.start},0)">
+    <div class="strip sk" data-src="/api/strip?event=${enc(sel)}&clip=${enc(c.clip)}&start=${c.start}&dur=${c.dur}"></div>
+    <div style="margin-top:5px"><span class=cp>${pc(c.compat)}</span><b>Rush ${c.rush}</b> · ${mn(c.start)}${c.heure?' · '+c.heure:''}</div>
+    <div>${c.camera?c.camera+' · ':''}${c.intensite}${c.raisons.length?' · '+c.raisons.join(', '):''}${c.deja?' · <b>déjà utilisé</b>':''}</div></div>`).join('')
+    :'<div class=msg>Aucun extrait avec ces filtres.</div>';
+  SOBS=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){SOBS.unobserve(e.target);SQ.push(e.target);imgSuivante()}}),{rootMargin:'200px'});
+  $('rpc').querySelectorAll('.strip[data-src]').forEach(x=>SOBS.observe(x));
+}
+function imgSuivante(){  // 2 images à la fois, pour ne pas étouffer le Mac
+  while(SN<2&&SQ.length){const el=SQ.shift(); SN++; const im=new Image();
+    im.onload=im.onerror=()=>{SN--; if(im.naturalWidth){el.style.backgroundImage=`url('${im.src}')`;el.classList.remove('sk')} imgSuivante()};
+    im.src=el.dataset.src}
 }
 async function chargerBande(){
   const k=RPK, clip=$('rprush').value; if(!clip)return; $('rpb').innerHTML=skBande(); enCours('rpmsg','Images du rush… (quelques secondes la première fois)');

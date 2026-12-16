@@ -148,8 +148,13 @@ def strip(src: str, st: float, d: float, dst: Path, w: int = 128) -> None:
                    check=False)
 
 
-def candidats(plan: dict, info: dict, z: dict, k: int, folder: Path, n: int = 8, exclus: Optional[list] = None) -> list:
-    """Extraits de remplacement pour la case k, du plus compatible au moins compatible."""
+def candidats(plan: dict, info: dict, z: dict, k: int, folder: Optional[Path], n: int = 8, exclus: Optional[list] = None,
+              tous: bool = False) -> list:
+    """Extraits de remplacement pour la case k, du plus compatible au moins compatible.
+
+    tous=True : tous les moments de l'event (déjà utilisés compris, marqués « deja »), sans images
+    (l'app les demande une par une à l'affichage).
+    """
     p = plan["plans"][k]
     ralenti = p["type"] == "ralenti"
     d = float(p["dur"]) if ralenti else float(p["b"] - p["a"])
@@ -171,12 +176,13 @@ def candidats(plan: dict, info: dict, z: dict, k: int, folder: Path, n: int = 8,
         if not zc or m["clip"] not in clips:
             continue
         st, compat, pi = fenetre(zc, m["start"], max(m["end"], m["start"] + d), d, pe, ref)
-        if reels._chevauche(m["clip"], st, st + d, occ, marge=0.5):
+        deja = reels._chevauche(m["clip"], st, st + d, occ, marge=0.5)
+        if deja and not tous:
             continue
         qual = float(ref.pt(float(np.mean(zc["total"][int(st / HOP):int((st + d) / HOP) + 1]))))
         out.append({"clip": m["clip"], "start": round(st, 2), "dur": round(d, 2), "compat": round(compat, 3),
                     "qualite": round(qual, 3), "rang": 0.7 * compat + 0.3 * qual, "intensite": _etiquette(pi),
-                    "raisons": (["ralenti"] if ralenti else m.get("raisons", []))[:2]})
+                    "raisons": (["ralenti"] if ralenti else m.get("raisons", []))[:2], "deja": deja})
     out.sort(key=lambda c: -c["rang"])
     keep, seen = [], []
     for c in out:
@@ -184,8 +190,17 @@ def candidats(plan: dict, info: dict, z: dict, k: int, folder: Path, n: int = 8,
             continue
         seen.append(c)
         keep.append(c)
-        if len(keep) >= n:
+        if len(keep) >= n and not tous:
             break
+    ordre = {c: i for i, (c, _) in enumerate(sorted(clips.items(), key=lambda kv: (kv[1].get("creation_time") or "", kv[0])))}
+    for c in keep:
+        v = clips[c["clip"]]
+        c["rush"] = nom_rush(c["clip"])
+        c["camera"] = v.get("camera") or ""
+        c["heure"] = (v.get("creation_time") or "")[11:16]
+        c["ordre"] = ordre.get(c["clip"], 0)
+    if folder is None:
+        return keep
     folder.mkdir(parents=True, exist_ok=True)
     for c in keep:
         dst = folder / f"{Path(c['clip']).stem}_{int(c['start'] * 10)}_{int(c['dur'] * 10)}.jpg"

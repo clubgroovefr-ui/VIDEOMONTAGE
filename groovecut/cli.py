@@ -308,6 +308,13 @@ def cmd_candidats(a):
     gc = Path(plan["event"]) / "groovecut"
     info, z = remplacer.lire_index(gc)
     ex = _lire(gc, "utilises.json") + [dict(m, dur=m["end"] - m["start"]) for m in _lire(gc, "bannis.json")]
+    if a.tous:  # tous les extraits de l'event, images à la demande (api/strip)
+        ban = [dict(m, dur=m["end"] - m["start"]) for m in _lire(gc, "bannis.json")]
+        out = remplacer.candidats(plan, info, z, a.case, None, exclus=_lire(gc, "utilises.json"), tous=True)
+        out = [c for c in out if not any(b["clip"] == c["clip"] and b["start"] < c["start"] + c["dur"] and c["start"] < b["start"] + b["dur"] for b in ban)]
+        (path.parent / "candidats_tous.json").write_text(json.dumps({"case": a.case, "energie": round(remplacer.energie_case(plan, a.case), 2), "candidats": out}, ensure_ascii=False), encoding="utf-8")
+        print(f"{len(out)} extraits")
+        return
     out = remplacer.candidats(plan, info, z, a.case, path.parent / "candidats", exclus=ex)
     for f in (path.parent / "candidats").glob("*.jpg"):  # on ne garde que les images de cette liste
         if str(f) not in {c["strip"] for c in out}:
@@ -492,6 +499,7 @@ def main(argv=None):
     ca = sub.add_parser("candidats", help="extraits de remplacement pour une case, classés par compatibilité")
     ca.add_argument("plan")
     ca.add_argument("case", type=int)
+    ca.add_argument("--tous", action="store_true", help="tous les extraits de l'event, déjà utilisés compris")
     ca.set_defaults(func=cmd_candidats)
 
     ba = sub.add_parser("bande", help="une image par seconde d'un rush (pour choisir un moment)")

@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.17.2"
+VERSION = "0.17.3"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -1190,7 +1190,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"ok": False, "erreur": "patiente, modification en cours"}, 409)
             try:
                 pp = plan_path(ev)
-                if u.path == "/api/candidats":
+                if u.path == "/api/candidats" and q.get("tous") == "1":
+                    _gc("candidats", pp, int(q.get("case", 0)), "--tous")
+                    self._json(dict(json.loads((pp.parent / "candidats_tous.json").read_text(encoding="utf-8")), ok=True))
+                elif u.path == "/api/candidats":
                     _gc("candidats", pp, int(q.get("case", 0)))
                     self._json(dict(json.loads((pp.parent / "candidats.json").read_text(encoding="utf-8")), ok=True))
                 elif u.path == "/api/bande":
@@ -1427,6 +1430,29 @@ class Handler(BaseHTTPRequestHandler):
             f.write_text(json.dumps(e, ensure_ascii=False, indent=1), encoding="utf-8")
             threading.Thread(target=run_habiller, daemon=True, args=(f,)).start()
             self._json({"ok": True})
+        elif u.path == "/api/strip":
+            # bandeau de 4 images d'un extrait, fait à la demande et gardé (vue « Tous les extraits »)
+            gc = Path(q.get("event", "")) / "groovecut"
+            clip, st, d = q.get("clip", ""), float(q.get("start", 0)), max(0.5, float(q.get("dur", 1)))
+            try:
+                src = json.loads((gc / "index" / "index.json").read_text(encoding="utf-8"))["clips"][clip]["analysis_path"]
+            except (OSError, ValueError, KeyError):
+                return self._json({"erreur": "introuvable"}, 404)
+            dst = gc / "plan" / "tous" / f"{re.sub(r'[^A-Za-z0-9_-]', '', clip)}_{int(st * 10)}_{int(d * 10)}.jpg"
+            if not dst.exists():
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{st:.2f}", "-t", f"{d:.2f}", "-i", src, "-map", "0:v:0",
+                                "-vf", f"fps={4 / d:.4f},scale=128:-2,tile=4x1", "-frames:v", "1", "-q:v", "5", str(dst)],
+                               env=_env(), check=False, timeout=60)
+            if not dst.exists():
+                return self._json({"erreur": "image impossible"}, 500)
+            body = dst.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "max-age=86400")
+            self.end_headers()
+            self.wfile.write(body)
         elif u.path == "/api/image":
             p = Path(q.get("p", ""))
             if p.suffix.lower() != ".jpg" or "groovecut" not in p.parts or not p.exists():
