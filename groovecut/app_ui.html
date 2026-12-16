@@ -77,7 +77,22 @@ textarea{min-height:100px}
 details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 .empty{color:var(--mut);padding:16px;background:var(--card);border-radius:12px}
 .tab{display:none}.tab.on{display:block}
-</style></head><body>
+/* chargement : skeletons, spinners, barre fine */
+@keyframes shim{from{background-position:-200% 0}to{background-position:200% 0}}
+@keyframes rot{to{transform:rotate(360deg)}}
+.sk,.case img,.bd .fr img{background:linear-gradient(90deg,#1f1f1f 25%,#2e2e2e 50%,#1f1f1f 75%);background-size:200% 100%;animation:shim 1.3s linear infinite}
+.sk{border-radius:8px;color:transparent!important;pointer-events:none}
+.skl{height:12px;border-radius:5px;margin-top:7px}
+.ev.skc{cursor:default}.ev.skc:hover{border-color:transparent}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rot .7s linear infinite;vertical-align:-2px;margin-right:7px;opacity:.9}
+.spin.j{color:var(--acc);width:14px;height:14px}
+button.charge{pointer-events:none;opacity:.75}button.charge::before{content:'';display:inline-block;width:10px;height:10px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:rot .7s linear infinite;margin-right:6px;vertical-align:-1px}
+#topbar{position:fixed;top:0;left:0;right:0;height:3px;z-index:20;display:none;overflow:hidden}
+#topbar i{position:absolute;top:0;height:100%;width:30%;background:var(--acc);animation:tb 1.1s ease-in-out infinite}
+@keyframes tb{from{left:-30%}to{left:100%}}
+.sb.busy{opacity:1}.sb.busy .case{opacity:.45}.sb.busy .case img{animation:shim 1.3s linear infinite;filter:grayscale(.6)}
+.vsk{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:8px;border-radius:10px;color:var(--mut);font-size:12px}
+</style></head><body><div id="topbar"><i></i></div>
 <header><h1>GROOVE <b>CUT</b></h1>
 <nav><a id="t-creer" class="on" onclick="onglet('creer')">Créer</a><a id="t-file" onclick="onglet('file')">File HD<span class="nb" id="nbf" style="display:none"></span></a><a id="t-lib" onclick="onglet('lib')">Bibliothèque<span class="nb" id="nbl" style="display:none"></span></a></nav>
 <span class="v" id="ver"></span><button class="sec s" onclick="api('/api/quitter');document.body.innerHTML='<main><h2>Groove Cut est fermé.</h2></main>'">Quitter</button></header>
@@ -210,11 +225,33 @@ details summary{cursor:pointer;color:var(--mut);font-size:13px;margin-top:14px}
 </section>
 </main>
 <script>
-let sel=null, son='', etat='', tache='', SONS=[], style='A', fmt='9:16', PLAN=null, TAB='creer';
+let PLANEV=null, sel=null, son='', etat='', tache='', SONS=[], style='A', fmt='9:16', PLAN=null, TAB='creer';
 const STY=[['A','Best-of'],['B','Énergie'],['C','Ambiance']];
 const STN={A:'une coupe toutes les 4 temps',B:'coupes rapides',C:'plans longs'};
 const $=id=>document.getElementById(id);
-async function api(p){const r=await fetch(p);return r.json()}
+let CLIC=null, CLICT=0, NREQ=0;
+document.addEventListener('click',e=>{CLIC=e.target.closest('button,.seg span,.mo,.fr,.ev,a');CLICT=Date.now()},true);
+const BG=/\/api\/(state|file|cartes)(\?|$)/;
+async function api(p){
+  const b=Date.now()-CLICT<200?CLIC:null, fond=BG.test(p)&&!b; let t1=null,t2=null;
+  if(!fond){NREQ++; t1=setTimeout(()=>{$('topbar').style.display='block'},250);
+    if(b&&b.tagName==='BUTTON')t2=setTimeout(()=>b.classList.add('charge'),200)}
+  try{const r=await fetch(p);return await r.json()}
+  finally{if(!fond){clearTimeout(t1);clearTimeout(t2);if(b)b.classList.remove('charge');if(--NREQ<=0){NREQ=0;$('topbar').style.display='none'}}}
+}
+const SPIN='<span class=spin></span>';
+const enCours=(id,t)=>{$(id).innerHTML=SPIN+t};
+function skCards(n,cls,inner){return Array.from({length:n},()=>`<div class="${cls}">${inner}</div>`).join('')}
+function skEvents(){$('events').innerHTML='<div class="an sk" style="width:60px;height:14px"></div><div class=grid>'+skCards(8,'ev skc','<div class="sk skl" style="width:60%;height:15px"></div><div class="sk skl" style="width:80%"></div><div class="sk skl" style="width:45%"></div>')+'</div>'}
+function skPlan(txt){
+  $('plan').style.display='block'; $('ptitre').innerHTML=SPIN+txt; $('pinfo').textContent='';
+  const v=fmt==='16:9'; const sb=$('sb'); sb.className='sb '+(v?'v169':'v916'); sb.classList.remove('busy');
+  sb.innerHTML=skCards(8,'case',`<div class=sk style="width:${v?160:94}px;height:${v?90:167}px;margin:0 auto 4px"></div><div class="sk skl" style="width:70%;margin:6px auto 0"></div><div class="sk skl" style="width:90%;height:22px;margin:8px auto 0"></div>`);
+  $('mnote').innerHTML='';
+}
+function skMoments(n){return skCards(n,'mo','<div class="sk" style="aspect-ratio:16/9;width:100%"></div><div class="sk skl" style="width:70%"></div><div class="sk skl" style="width:50%"></div>')}
+function skBande(){return skCards(14,'fr','<div class=sk style="width:104px;height:58px"></div><div class="sk skl" style="height:5px;margin-top:3px"></div>')}
+function skVideo(txt){return `<div><div class="vsk sk ${vcls()}" style="color:var(--mut)!important"></div><div class=msg>${SPIN}${txt}</div></div>`}
 const enc=s=>encodeURIComponent(s);
 const dur=d=>d>=60?(d/60+' min').replace('.',','):d+' s';
 function onglet(t){TAB=t;['creer','file','lib'].forEach(x=>{$(x).classList.toggle('on',x===t);$('t-'+x).classList.toggle('on',x===t)});
@@ -231,6 +268,7 @@ let EVS=[], MODE='event', FTYPE='event', RSEL=null, RECAP_EVS=null;
 const MOISC=['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'];
 const fdate=d=>d?(+d.slice(8,10))+' '+MOISC[+d.slice(5,7)-1]:'';
 async function charger(frais){
+  if(!EVS.length){dessinerEvents();skEvents();$("evinfo").textContent=""}
   EVS=await api('/api/events'+(frais?'?frais=1':''));
   const ans=[...new Set(EVS.map(e=>e.annee||'?'))].sort().reverse(); const cur=$('fannee').value;
   $('fannee').innerHTML='<option value="">Toutes les années</option>'+ans.map(a=>`<option value="${a}">${a==='?'?'Sans date':a}</option>`).join('');
@@ -295,7 +333,7 @@ async function preparer(autre){
   const q=new URLSearchParams({event:sel,duree:$('duree').value,style,son,variante:v,format:fmt});
   const r=await api('/api/preparer?'+q); if(!r.ok){alert(r.erreur);return} $('vhd').innerHTML='';$('vap').innerHTML='';poll();
 }
-async function chargerPlan(){if(!sel){$('plan').style.display='none';return} RPK=-1;$('rp').style.display='none'; const r=await api('/api/plan?event='+enc(sel)); LUTOK=r.lut_dispo; PLAN=r.plan; dessinerPlan()}
+async function chargerPlan(){if(!sel){$('plan').style.display='none';return} RPK=-1;$('rp').style.display='none'; const cible=sel; if(!PLAN||PLANEV!==sel)skPlan('Chargement du storyboard…'); const r=await api('/api/plan?event='+enc(sel)); if(sel!==cible)return; PLANEV=sel; LUTOK=r.lut_dispo; PLAN=r.plan; dessinerPlan()}
 function vcls(){return PLAN&&PLAN.format==='16:9'?'vh':'vv'}
 function dessinerPlan(){
   if(!PLAN){$('plan').style.display='none';return}
@@ -322,7 +360,7 @@ function dessinerPlan(){
   else if(!$('vap').innerHTML)$('vap').innerHTML=`<div><video class=${vcls()} controls autoplay src="/api/video?p=${enc(PLAN.apercu)}&t=${Date.now()}"></video><div class=msg>Aperçu (basse déf)</div></div>`;
 }
 async function retoucher(k,action){
-  $('sb').classList.add('busy');$('pmsg').textContent='Modification…';
+  $('sb').classList.add('busy');enCours('pmsg','Modification…');
   const r=await api(`/api/retoucher?event=${enc(sel)}&case=${k}&action=${action}`);
   $('sb').classList.remove('busy');$('pmsg').textContent=r.ok?'':r.erreur; if(r.ok){PLAN=r.plan;dessinerPlan()}
 }
@@ -330,7 +368,7 @@ async function favori(k){const r=await api(`/api/favori?event=${enc(sel)}&case=$
 async function resetMoments(){if(!confirm('Autoriser à nouveau les moments déjà utilisés dans des Reels validés ?'))return;
   const r=await api('/api/moments_reset?event='+enc(sel)); PLAN=r.plan; dessinerPlan()}
 async function apercu(){
-  $('bap').disabled=true;$('pmsg').textContent="Aperçu en cours…";
+  $('bap').disabled=true;enCours('pmsg',"Aperçu en cours…");$('vap').innerHTML=skVideo('Aperçu en cours de rendu…');
   const r=await api('/api/apercu?event='+enc(sel)); $('bap').disabled=false;
   $('pmsg').textContent=r.ok?'':r.erreur; if(r.ok){PLAN=r.plan;$('vap').innerHTML='';dessinerPlan()}
 }
@@ -349,7 +387,7 @@ async function couleur(){
   if(!sel||!COUL)return;
   if($('clut').checked&&!LUTOK){$('clut').checked=false;$('clutn').textContent="Importe d'abord ton LUT .cube.";return}
   const q=new URLSearchParams({event:sel,look:COUL.look,force:COUL.force,auto:$('cauto').checked?1:0,nettete:$('cnet').checked?1:0,bruit:$('cbruit').checked?1:0,vignette:$('cvig').checked?1:0,lut:$('clut').checked?1:0});
-  $('sb').classList.add('busy');$('pmsg').textContent='Couleur…';
+  $('sb').classList.add('busy');enCours('pmsg','Application de la couleur…');
   const r=await api('/api/couleur?'+q); $('sb').classList.remove('busy');
   $('pmsg').textContent=r.ok?'':r.erreur; if(r.ok){LUTOK=r.lut_dispo;PLAN=r.plan;$('vap').innerHTML='';dessinerPlan()}
 }
@@ -365,7 +403,7 @@ async function ouvrirRp(k){
   seg('rpmode',[['sug','Suggestions'],['br','Parcourir un rush']],RPMODE,m=>{RPMODE=m;ouvrirRp(RPK)});
   $('rpsug').style.display=RPMODE==='sug'?'block':'none'; $('rpbr').style.display=RPMODE==='br'?'block':'none';
   if(RPMODE==='sug'){
-    $('rpc').innerHTML='<div class=msg>Recherche des extraits qui collent à ce moment du morceau…</div>';
+    $('rpc').innerHTML=skMoments(8); enCours('rpinfo','recherche des extraits qui collent à ce moment du morceau…');
     const r=await api(`/api/candidats?event=${enc(sel)}&case=${k}`); if(RPK!==k)return;
     if(!r.ok){$('rpc').innerHTML='<div class=err>'+r.erreur+'</div>';return}
     const e=r.energie; $('rpinfo').textContent='· musique '+(e>=.66?'forte':e<.33?'calme':'moyenne')+' ici : extraits classés par compatibilité';
@@ -374,23 +412,23 @@ async function ouvrirRp(k){
       <div style="margin-top:5px"><span class=cp>${pc(c.compat)}</span><b>Rush ${c.rush}</b> · ${Math.floor(c.start/60)}:${String(Math.floor(c.start%60)).padStart(2,'0')}</div>
       <div>${c.intensite} · ${c.raisons.join(', ')}</div></div>`).join(''):'<div class=msg>Aucun autre extrait libre pour cette case. Essaie « Parcourir un rush ».</div>';
   } else {
-    if(!RUSHS.length){const r=await api('/api/rushs?event='+enc(sel)); RUSHS=r.rushs}
+    if(!RUSHS.length){$('rpb').innerHTML=skBande(); const r=await api('/api/rushs?event='+enc(sel)); RUSHS=r.rushs}
     const cur=$('rprush').value||p.clip;
     $('rprush').innerHTML=RUSHS.map(r=>`<option value="${r.clip}">Rush ${r.rush}${r.heure?' · '+r.heure:''} · ${dur(r.duree)}${r.ralenti?' · ralenti':''}</option>`).join('');
     $('rprush').value=RUSHS.some(r=>r.clip===cur)?cur:(RUSHS[0]||{}).clip; chargerBande();
   }
 }
 async function chargerBande(){
-  const k=RPK, clip=$('rprush').value; if(!clip)return; $('rpb').innerHTML='<div class=msg>Images du rush… (quelques secondes la première fois)</div>';
+  const k=RPK, clip=$('rprush').value; if(!clip)return; $('rpb').innerHTML=skBande(); enCours('rpmsg','Images du rush… (quelques secondes la première fois)');
   const r=await api(`/api/bande?event=${enc(sel)}&clip=${enc(clip)}`); if(RPK!==k)return;
-  if(!r.ok){$('rpb').innerHTML='<div class=err>'+r.erreur+'</div>';return}
+  $('rpmsg').textContent=''; if(!r.ok){$('rpb').innerHTML='<div class=err>'+r.erreur+'</div>';return}
   const dans=(t,ty)=>r.marques.some(m=>m.t===ty&&t+1>m.a&&t<m.b);
   $('rpb').innerHTML=r.images.map((im,i)=>{const v=r.intensite[i]||0, c=`hsl(66,100%,${8+v*42}%)`;
     const cl=(dans(im.t,'plan')?' plan':'')+(dans(im.t,'deja')?' deja':'')+(dans(im.t,'moment')?' mom':'');
     return `<div class="fr${cl}" onclick="remplacer(${k},'${clip}',${im.t},1)" title="${dans(im.t,'moment')?'Moment fort repéré à l\'analyse':''}"><img loading=lazy src="/api/image?p=${enc(im.img)}"><i style="background:${c}"></i><small>${Math.floor(im.t/60)}:${String(Math.floor(im.t%60)).padStart(2,'0')}</small></div>`}).join('');
 }
 async function remplacer(k,clip,t,bande){
-  $('rpmsg').textContent='Remplacement et recalage sur la musique…'; $('sb').classList.add('busy');
+  enCours('rpmsg','Remplacement et recalage sur la musique…'); $('sb').classList.add('busy');
   const ex=bande&&$('rpexact').checked?1:0;
   const r=await api(`/api/remplacer?event=${enc(sel)}&case=${k}&clip=${enc(clip)}&t=${t}&exact=${ex}`); $('sb').classList.remove('busy');
   if(!r.ok){$('rpmsg').textContent=r.erreur;return}
@@ -400,10 +438,10 @@ async function remplacer(k,clip,t,bande){
 
 /* ---- Tri des moments ---- */
 let TRI=[];
-async function ouvrirTri(){if(!sel)return; $('tri').style.display='block'; const r=await api('/api/tri?event='+enc(sel));
-  if(r.items&&r.items.length){TRI=r.items;dessinerTri()} else lancerTri()}
+async function ouvrirTri(){if(!sel)return; $('tri').style.display='block'; if(!TRI.length||TRI.ev!==sel){$('trig').innerHTML=skMoments(12);enCours('trinfo','chargement…')} const r=await api('/api/tri?event='+enc(sel));
+  if(r.items&&r.items.length){TRI=r.items;TRI.ev=sel;dessinerTri()} else lancerTri()}
 async function lancerTri(){const r=await api('/api/tri?lancer=1&event='+enc(sel)); if(!r.ok){alert(r.erreur);return}
-  $('trig').innerHTML='<div class=msg>Analyse et images des meilleurs moments… (la progression s\'affiche en haut)</div>'; poll()}
+  $('trig').innerHTML=skMoments(12); enCours('trinfo','analyse et images des meilleurs moments (progression en haut)…'); poll()}
 function dessinerTri(){
   const nf=TRI.filter(m=>m.fav).length, nb=TRI.filter(m=>m.ban).length;
   $('trinfo').textContent=`${TRI.length} moments · ★ ${nf} · ✕ ${nb}`;
@@ -444,6 +482,7 @@ setInterval(chargerFile,4000);
 /* ---- Bibliothèque ---- */
 let LIBDIR='', FID=null, LIBR=[], ENTREE=null;
 async function chargerLib(){
+  if(!LIBDIR)$('libg').innerHTML=skCards(4,'card','<div class=sk style="aspect-ratio:9/16;width:100%"></div><div class="sk skl" style="width:70%"></div><div class="sk skl" style="width:40%"></div>');
   const r=await api('/api/biblio'); LIBDIR=r.dossier; LIBR=r.reels;
   const evs=[...new Set(LIBR.map(e=>e.event))]; const cur=$('libev').value;
   $('libev').innerHTML='<option value="">Tous les events</option>'+evs.map(e=>`<option>${e}</option>`).join(''); $('libev').value=evs.includes(cur)?cur:'';
@@ -555,7 +594,7 @@ async function importer(){
   if(IMODE==='ajout')p.cible=$('icible').value; else p.nom=$('inom').value;
   if($('imc').checked)p.cam=$('icam').value.replace(/ \(déjà là\)$/,'');
   const r=await api('/api/importer?'+new URLSearchParams(p)); if(!r.ok){alert(r.erreur);return}
-  IMPORTING=true; $('carte').innerHTML='<b>Import en cours…</b> <span class=msg>la progression s\'affiche en haut.</span>'; poll();
+  IMPORTING=true; $('carte').innerHTML='<b>'+SPIN+'Import en cours…</b> <span class=msg>la progression s\'affiche en haut.</span>'; poll();
 }
 async function ejecter(c){const r=await api('/api/ejecter?carte='+enc(c)); if(!r.ok)alert('Éjection impossible : '+r.erreur); CARTE_OUVERTE='';chargerCartes()}
 setInterval(chargerCartes,5000);
@@ -575,7 +614,8 @@ async function poll1(){
   const T={lot:'Analyse de tous les events',tri:'Tri des moments',import:'Import de la carte',preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
   const show=s.etape==='travail'||s.etape==='erreur';
   $('job').style.display=show?'block':'none';
-  if(show){$('jtitre').textContent=(T[s.tache]||'')+' · '+s.event.split('/').pop().replace('.json','');
+  if(show){$('jtitre').innerHTML=(s.etape==='travail'?'<span class="spin j"></span>':'')+(T[s.tache]||'')+' · '+s.event.split('/').pop().replace('.json','').replace(/</g,'&lt;');
+    if(s.etape==='travail'&&s.tache==='preparer'&&s.event===sel)skPlan('Préparation du storyboard… '+Math.round(s.progress*100)+' %');
     $('bstop').style.display=$('bstop2').style.display=s.tache==='lot'&&s.etape==='travail'?'inline-block':'none';
     $('bar').style.width=(s.progress*100)+'%'; $('jmsg').innerHTML=s.etape==='erreur'?'<span class=err>'+s.erreur+'</span>':s.message}
   if(IMPORTING&&(s.tache==='preparer'||(s.tache==='import'&&s.etape==='fini'))&&s.event.startsWith('/')&&sel!==s.event){sel=s.event;charger()}
@@ -591,6 +631,7 @@ async function poll1(){
     if(s.tache==='tri'&&s.event===sel){const r=await api('/api/tri?event='+enc(sel)); TRI=r.items||[]; dessinerTri()}
     if(s.tache==='habiller'&&s.resultat){$('hmsg').textContent='Habillé ✓';await chargerLib(); if(FID===s.resultat.id)ouvrirFiche(FID)}
   }
+  if(s.etape==='erreur'&&s.tache==='preparer'&&s.event===sel&&cle!==avant)dessinerPlan();
   avant=cle;
   majBouton(); TIMER=setTimeout(poll, occupe()?1000:3000);
 }
