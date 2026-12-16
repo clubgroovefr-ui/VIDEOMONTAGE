@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.16.1"
+VERSION = "0.16.2"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -773,14 +773,53 @@ def cartes() -> list:
         if not vids:
             continue
         dates = sorted({_date_event(f.name) for f in vids})
-        out.append({"nom": v.name, "chemin": str(v), "rushs": len(vids),
+        brutes = sorted({f"{m.group(1)}-{m.group(2)}-{m.group(3)}" for m in
+                         (re.search(r"_(\d{4})(\d{2})(\d{2})\d{6}_", f.name) for f in vids) if m})
+        out.append({"nom": v.name, "chemin": str(v), "rushs": len(vids), "jours": sorted(set(dates) | set(brutes)),
                     "taille": sum(f.stat().st_size for f in files), "dates": dates,
                     "proxys": sum(1 for f in files if f.suffix.lower() == ".lrf")})
     return out
 
 
-def destinations(exclure: str = "") -> list:
+_RANG = {"t": 0.0, "data": []}
+
+
+def rangements() -> list:
+    """Dossiers qui rangent des events (ex. DD ESCU/VIDEO CAM) : la bonne destination pour un import."""
+    from groovecut import rangement
+    if time.time() - _RANG["t"] < 60:
+        return _RANG["data"]
     out = []
+    for v in _volumes():
+        if (v / "DCIM").is_dir() or not os.access(str(v), os.W_OK):
+            continue
+        cands = []
+        try:
+            for d in sorted(v.iterdir()):
+                if d.is_dir() and not rangement.ignore(d.name) and not d.name.startswith("."):
+                    cands.append(d)
+                    try:
+                        cands += [x for x in sorted(d.iterdir()) if x.is_dir() and not rangement.ignore(x.name)]
+                    except OSError:
+                        pass
+        except OSError:
+            continue
+        for d in cands:
+            try:
+                if rangement._a_des_videos(d):
+                    continue
+                n = sum(1 for x in d.iterdir() if x.is_dir() and not rangement.ignore(x.name) and rangement._a_des_videos(x))
+                if n >= 3:
+                    out.append({"nom": f"{v.name} › {d.name}", "chemin": str(d), "libre": shutil.disk_usage(str(d)).free,
+                                "rangement": True})
+            except OSError:
+                continue
+    _RANG.update(t=time.time(), data=out)
+    return out
+
+
+def destinations(exclure: str = "") -> list:
+    out = [r for r in rangements() if not r["chemin"].startswith(exclure + "/")] if exclure else list(rangements())
     for v in _volumes():
         if str(v) == exclure or (v / "DCIM").is_dir() or not os.access(str(v), os.W_OK):
             continue
@@ -798,7 +837,7 @@ def destinations(exclure: str = "") -> list:
     return out
 
 
-def run_import(carte: str, dest: str, nom: str, analyser: bool) -> None:
+def run_import(carte: str, dest: str, nom: str, analyser: bool, ajout: bool = False) -> None:
     """Copie les rushs (vidéo HQ, proxy .LRF, son .AAC des ralentis) à plat dans <dest>/<nom>.
 
     Rien n'est effacé de la carte. Un fichier déjà présent (même nom, même taille) n'est pas recopié.
@@ -856,7 +895,8 @@ def run_import(carte: str, dest: str, nom: str, analyser: bool) -> None:
         if str(ev) not in cur:
             f_.write_text(json.dumps([str(ev)] + cur))
         r = reglages()
-        r["import_dest"] = dest
+        if not ajout:
+            r["import_dest"] = dest
         REGLAGES.write_text(json.dumps(r, ensure_ascii=False), encoding="utf-8")
         with LOCK:
             STATE.update(etape="fini", progress=1.0, event=str(ev), resultat={"event": str(ev), "copies": len(todo),
@@ -1233,18 +1273,36 @@ class Handler(BaseHTTPRequestHandler):
         elif u.path == "/api/cartes":
             cs = cartes()
             r = reglages()
-            self._json({"cartes": cs, "destinations": destinations(cs[0]["chemin"] if cs else ""),
-                        "defaut": r.get("import_dest", "")})
+            ds = destinations(cs[0]["chemin"]) if cs else []
+            defaut = r.get("import_dest", "")
+            rg = [d["chemin"] for d in ds if d.get("rangement")]
+            if not any(d["chemin"] == defaut for d in ds) or (defaut.startswith("/Volumes/") and defaut.count("/") == 2
+                                                               and any(x.startswith(defaut + "/") for x in rg)):
+                # pas de choix précédent, ou la racine d'un disque qui range ses events dans un dossier (VIDEO CAM)
+                defaut = next((x for x in rg if x.startswith(defaut + "/")), rg[0] if rg else defaut)
+            evs = []
+            if cs:  # events existants de chaque destination (pour « ajouter à un event »)
+                for e in find_events():
+                    evs.append({"chemin": e["chemin"], "nom": (e["groupe"] + " › " if e["groupe"] else "") + e["nom"],
+                                "date": e["date"], "rushs": e["rushs"]})
+            self._json({"cartes": cs, "destinations": ds, "defaut": defaut, "events": evs})
         elif u.path == "/api/importer":
             if STATE["etape"] in ("travail", "installation") or QUEUE["marche"]:
                 return self._json({"ok": False, "erreur": "un traitement est en cours, réessaie à la fin"}, 409)
             carte, dest = q.get("carte", ""), q.get("dest", "")
-            nom = re.sub(r"[/:\\]+", "-", q.get("nom", "").strip()).strip(". ")
+            cible = q.get("cible", "")
+            if cible:  # ajouter à un event existant (2e caméra, 2e jour)
+                if not Path(cible).is_dir():
+                    return self._json({"ok": False, "erreur": "event introuvable"}, 400)
+                dest, nom = str(Path(cible).parent), Path(cible).name
+            else:
+                nom = re.sub(r"[/:\\]+", "-", q.get("nom", "").strip()).strip(". ")
             if not nom or not Path(carte, "DCIM").is_dir():
                 return self._json({"ok": False, "erreur": "carte ou nom d'event manquant"}, 400)
             if not dest:
                 return self._json({"ok": False, "erreur": "choisis où ranger les rushs"}, 400)
-            threading.Thread(target=run_import, daemon=True, args=(carte, dest, nom, q.get("analyser") == "1")).start()
+            threading.Thread(target=run_import, daemon=True, args=(carte, dest, nom, q.get("analyser") == "1",
+                                                                   bool(cible))).start()
             self._json({"ok": True})
         elif u.path == "/api/ejecter":
             c = q.get("carte", "")

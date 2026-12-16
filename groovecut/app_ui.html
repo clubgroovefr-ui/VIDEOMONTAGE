@@ -512,19 +512,39 @@ async function chargerCartes(){
   const r=await api('/api/cartes'); CARTES=r.cartes; const box=$('carte');
   if(!CARTES.length){box.style.display='none';box.innerHTML='';CARTE_OUVERTE='';return}
   const c=CARTES[0]; if(CARTE_OUVERTE===c.chemin+c.rushs)return; CARTE_OUVERTE=c.chemin+c.rushs;
-  const d=r.destinations, def=d.find(x=>x.chemin===r.defaut)||d.filter(x=>!x.chemin.includes('/Movies/')).sort((a,b)=>b.libre-a.libre)[0]||d[0];
+  const d=r.destinations, def=d.find(x=>x.chemin===r.defaut)||d.find(x=>x.rangement)||d.filter(x=>!x.chemin.includes('/Movies/')).sort((a,b)=>b.libre-a.libre)[0]||d[0];
+  IEVS=r.events||[];
+  // même date qu'un event existant : on propose d'y ajouter les rushs (2e caméra, 2e jour)
+  const meme=IEVS.find(e=>e.date&&(c.jours||c.dates).includes(e.date)); IMODE=meme?'ajout':'nouveau';
   box.style.display='block';
   box.innerHTML=`<div class=row style="justify-content:space-between"><b>📥 Carte branchée : ${c.nom}</b><span class=msg>${c.rushs} rushs · ${c.proxys} proxys · ${go(c.taille)} · ${c.dates.join(', ')}</span></div>
-   <div class="reg" style="margin-top:12px"><label>Nom de l'event</label><input type=text id="inom" value="Event ${c.dates[c.dates.length-1]}" placeholder="ex. NANNA">
-   <label>Ranger sur</label><select id="idest">${d.map(x=>`<option value="${x.chemin}" ${def&&x.chemin===def.chemin?'selected':''}>${x.nom} · ${go(x.libre)} libres</option>`).join('')}</select></div>
+   <div class="reg" style="margin-top:12px">
+   <label>Ranger dans</label><select id="idest" onchange="dessinerImport()">${d.map(x=>`<option value="${x.chemin}" ${def&&x.chemin===def.chemin?'selected':''}>${x.nom}${x.rangement?' (tes events)':''} · ${go(x.libre)} libres</option>`).join('')}</select>
+   <label>Event</label><div><span class=seg id="imode"></span></div>
+   <label id="inl"></label><div id="inbox"></div></div>
    <div class=row style="margin-top:12px"><button onclick="importer()">Importer${c.taille>2e9?' ('+go(c.taille)+')':''}</button>
-   <label class=chk><input type=checkbox id="ian" checked> puis analyser et préparer un premier storyboard</label>
+   <label class=chk><input type=checkbox id="ian" checked> puis analyser (seulement les nouveaux rushs) et préparer un premier storyboard</label>
    <button class="sec s" onclick="ejecter('${c.chemin}')">Éjecter</button></div>
-   <div class=msg style="margin-top:8px">Rien n'est effacé de la carte. Les fichiers déjà importés ne sont pas recopiés (pratique pour la 2e caméra : même nom d'event).</div>`;
+   <div class=msg style="margin-top:8px" id="imsg"></div>`;
+  IMEME=meme; dessinerImport();
+}
+let IEVS=[], IMODE='nouveau', IMEME=null;
+function dessinerImport(){
+  const c=CARTES[0], dest=$('idest').value, evs=IEVS.filter(e=>e.chemin.startsWith(dest+'/'));
+  if(IMODE==='ajout'&&!evs.length)IMODE='nouveau';
+  seg('imode',[['nouveau','Nouvel event'],['ajout','Ajouter à un event existant']],IMODE,m=>{IMODE=m;dessinerImport()});
+  if(IMODE==='nouveau'){$('inl').textContent="Nom de l'event";
+    $('inbox').innerHTML=`<input type=text id="inom" value="${($('inom')&&$('inom').value)||'Event '+c.dates[c.dates.length-1]}" placeholder="ex. NANNA">`;
+    $('imsg').textContent=`Les rushs iront dans ${dest.split('/').pop()} › (nom). Rien n'est effacé de la carte.`}
+  else{$('inl').textContent='Ajouter à';
+    const pre=IMEME&&evs.find(e=>e.chemin===IMEME.chemin)?IMEME.chemin:(evs[0]||{}).chemin;
+    $('inbox').innerHTML=`<select id="icible">${evs.map(e=>`<option value="${e.chemin}" ${e.chemin===pre?'selected':''}>${e.nom}${e.date?' · '+fdate(e.date):''} · ${e.rushs} rushs</option>`).join('')}</select>`;
+    $('imsg').textContent=(IMEME?`Cette carte a des rushs du même jour que « ${IMEME.nom} ». `:'')+"Les rushs déjà présents ne sont pas recopiés ; un fichier de même nom venant d'une autre caméra est gardé avec _cam2. Rien n'est effacé de la carte."}
 }
 async function importer(){
-  const c=CARTES[0]; const q=new URLSearchParams({carte:c.chemin,dest:$('idest').value,nom:$('inom').value,analyser:$('ian').checked?'1':'0'});
-  const r=await api('/api/importer?'+q); if(!r.ok){alert(r.erreur);return}
+  const c=CARTES[0]; const p={carte:c.chemin,dest:$('idest').value,analyser:$('ian').checked?'1':'0'};
+  if(IMODE==='ajout')p.cible=$('icible').value; else p.nom=$('inom').value;
+  const r=await api('/api/importer?'+new URLSearchParams(p)); if(!r.ok){alert(r.erreur);return}
   IMPORTING=true; $('carte').innerHTML='<b>Import en cours…</b> <span class=msg>la progression s\'affiche en haut.</span>'; poll();
 }
 async function ejecter(c){const r=await api('/api/ejecter?carte='+enc(c)); if(!r.ok)alert('Éjection impossible : '+r.erreur); CARTE_OUVERTE='';chargerCartes()}
