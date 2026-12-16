@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.17.1"
+VERSION = "0.17.2"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -672,6 +672,12 @@ def run_file() -> None:
         notify("Groove Cut", f"File terminée : {faits} Reel(s) HD dans ta bibliothèque" + (f", {rates} en erreur" if rates else ""))
 
 
+def _nom_rush(n: str) -> str:
+    """DJI_20261122001017_0355_D(_CAMB) -> 0355, le numéro affiché par le Pocket."""
+    m = re.search(r"_(\d{4})_[A-Z](?:_|$)", n)
+    return m.group(1) if m else n[-4:]
+
+
 def plan_public(event: str):
     f = plan_path(event)
     if not f.exists():
@@ -688,7 +694,7 @@ def plan_public(event: str):
             "reserve": len(p["reserve"]), "parties": len(p.get("sections") or [1]),
             "apercu": str(ap) if ap.exists() and ap.stat().st_mtime >= f.stat().st_mtime else "",
             "plans": [{"type": x["type"], "a": x["a"], "b": x["b"], "mode": x.get("mode"),
-                       "vignette": x.get("vignette", ""), "rush": x["clip"][-9:], "clip": x["clip"],
+                       "vignette": x.get("vignette", ""), "rush": _nom_rush(x["clip"]), "clip": x["clip"],
                        "cam": ((p.get("clips") or {}).get(x["clip"]) or {}).get("camera") or ("Principale" if p.get("multicam") else ""), "partie": x.get("partie", 0), "favori": est(favs, x)} for x in p["plans"]],
             "format": p.get("format", "9:16"), "favoris": len(favs), "deja": len(deja),
             "titres": p.get("titres") or [], "recap": [r["nom"] for r in p.get("recap") or []],
@@ -1204,9 +1210,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"rushs": []})
             info = json.loads(f.read_text(encoding="utf-8"))
             rs = sorted(info["clips"].items(), key=lambda kv: (kv[1].get("creation_time") or "", kv[0]))
-            self._json({"rushs": [{"clip": n, "rush": n.split("_")[-2] if n.count("_") >= 2 else n[-4:],
+            self._json({"rushs": [{"clip": n, "rush": _nom_rush(n),
                                    "duree": round(c.get("duration") or 0), "heure": (c.get("creation_time") or "")[11:16],
-                                   "ralenti": bool((c.get("extra") or {}).get("ralenti"))} for n, c in rs]})
+                                   "ralenti": bool((c.get("extra") or {}).get("ralenti")), "camera": c.get("camera") or ""} for n, c in rs]})
         elif u.path == "/api/tri":
             ev = q.get("event", "")
             if q.get("lancer") == "1":

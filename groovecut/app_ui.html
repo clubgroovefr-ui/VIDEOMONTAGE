@@ -54,6 +54,7 @@ select{background:var(--c2);color:var(--txt);border:0;border-radius:8px;padding:
 .bd .fr img{width:104px;height:58px;object-fit:cover;border-radius:4px;display:block;border:2px solid transparent}.bd .fr:hover img{border-color:var(--acc)}
 .bd .fr i{display:block;height:5px;border-radius:3px;margin-top:3px}.bd .fr small{font-size:10px;color:var(--mut)}
 .bd .fr.plan img{border-color:#4da3ff}.bd .fr.deja{opacity:.45}.bd .fr.mom small{color:var(--acc)}
+.bd.pl{flex-wrap:wrap;overflow:visible}.bd.pl .fr{width:84px}.bd.pl .fr img{width:84px;height:47px}.bd.pl .fr:hover img{transform:scale(1.9);position:relative;z-index:3;box-shadow:0 4px 18px #000}
 .part{flex:0 0 auto;width:26px;display:flex;align-items:center;justify-content:center;color:var(--acc);font-weight:700;font-size:11px;writing-mode:vertical-rl}
 .leg{font-size:12px;color:var(--mut)}.leg b{font-weight:600}
 .busy{opacity:.5;pointer-events:none}
@@ -140,6 +141,7 @@ button.charge{pointer-events:none;opacity:.75}button.charge::before{content:'';d
 <div class="row" style="justify-content:space-between"><div><b id="rptitre"></b> <span class="msg" id="rpinfo"></span></div>
 <div class="row"><span class="seg" id="rpmode"></span><button class="sec s" onclick="fermerRp()">Fermer</button></div></div>
 <div id="rpsug"><div class="cands" id="rpc"></div></div>
+<div id="rptout" style="display:none"><div class="leg" style="margin-top:8px">Tous les rushs de l'event, dans l'ordre de la soirée, au moins une image toutes les 10 s (survole pour agrandir). Les images arrivent rush par rush (quelques secondes chacun la première fois, ensuite c'est instantané). Barre : <b style="color:var(--acc)">jaune</b> = ça bouge · <b style="color:#4da3ff">bleu</b> = déjà dans ce Reel · grisé = déjà posté. Clique sur l'image que tu as en tête.</div><div id="rpt"></div></div>
 <div id="rpbr" style="display:none">
 <div class="row" style="margin-top:10px"><select id="rprush" onchange="chargerBande()" style="max-width:340px"></select>
 <label class="chk"><input type="checkbox" id="rpexact"> Exactement la seconde cliquée</label></div>
@@ -394,13 +396,15 @@ async function couleur(){
 async function importerLut(){const r=await api('/api/lut_importer'); if(r.ok){LUTOK=true;$('clutn').textContent='✓ '+r.nom;$('clut').checked=true;couleur()}}
 /* ---- Remplacer un plan ---- */
 let RPK=-1, RPMODE='sug', RUSHS=[];
+const mmss=d=>Math.floor(d/60)+':'+String(Math.round(d%60)).padStart(2,'0');
 const pc=x=>Math.round(x*100)+' %';
 function fermerRp(){RPK=-1;$('rp').style.display='none';dessinerPlan()}
 async function ouvrirRp(k){
   RPK=k; const p=PLAN.plans[k]; $('rp').style.display='block'; dessinerPlan();
   $('rptitre').textContent=`Remplacer le plan ${k+1} · ${(p.b-p.a).toFixed(1)} s`+(p.type==='sync'?' (drop)':p.type==='ralenti'?' (ralenti)':'');
   $('rpinfo').textContent='';
-  seg('rpmode',[['sug','Suggestions'],['br','Parcourir un rush']],RPMODE,m=>{RPMODE=m;ouvrirRp(RPK)});
+  seg('rpmode',[['sug','Suggestions'],['tout',"Tout l'event"],['br','Un rush']],RPMODE,m=>{RPMODE=m;ouvrirRp(RPK)});
+  $('rptout').style.display=RPMODE==='tout'?'block':'none';
   $('rpsug').style.display=RPMODE==='sug'?'block':'none'; $('rpbr').style.display=RPMODE==='br'?'block':'none';
   if(RPMODE==='sug'){
     $('rpc').innerHTML=skMoments(8); enCours('rpinfo','recherche des extraits qui collent à ce moment du morceau…');
@@ -411,12 +415,36 @@ async function ouvrirRp(k){
       <div class=strip style="background-image:url('/api/image?p=${enc(c.strip)}')"></div>
       <div style="margin-top:5px"><span class=cp>${pc(c.compat)}</span><b>Rush ${c.rush}</b> · ${Math.floor(c.start/60)}:${String(Math.floor(c.start%60)).padStart(2,'0')}</div>
       <div>${c.intensite} · ${c.raisons.join(', ')}</div></div>`).join(''):'<div class=msg>Aucun autre extrait libre pour cette case. Essaie « Parcourir un rush ».</div>';
+  } else if(RPMODE==='tout'){ await planche(k);
   } else {
     if(!RUSHS.length){$('rpb').innerHTML=skBande(); const r=await api('/api/rushs?event='+enc(sel)); RUSHS=r.rushs}
     const cur=$('rprush').value||p.clip;
-    $('rprush').innerHTML=RUSHS.map(r=>`<option value="${r.clip}">Rush ${r.rush}${r.heure?' · '+r.heure:''} · ${dur(r.duree)}${r.ralenti?' · ralenti':''}</option>`).join('');
+    $('rprush').innerHTML=RUSHS.map(r=>`<option value="${r.clip}">Rush ${r.rush}${r.heure?' · '+r.heure:''} · ${mmss(r.duree)}${r.ralenti?' · ralenti':''}</option>`).join('');
     $('rprush').value=RUSHS.some(r=>r.clip===cur)?cur:(RUSHS[0]||{}).clip; chargerBande();
   }
+}
+/* planche : tous les rushs de l'event, chargés un par un quand ils deviennent visibles */
+let PQ=[], PBUSY=false, POBS=null;
+function cadreBande(r,k,clip,maxi){
+  const dans=(t,ty)=>r.marques.some(m=>m.t===ty&&t+1>m.a&&t<m.b);
+  const pas=Math.max(1,Math.ceil(r.images.length/(maxi||1e9)));
+  return r.images.map((im,i)=>{if(i%pas)return ''; const v=r.intensite[i]||0, c=`hsl(66,100%,${8+v*42}%)`;
+    const cl=(dans(im.t,'plan')?' plan':'')+(dans(im.t,'deja')?' deja':'')+(dans(im.t,'moment')?' mom':'');
+    return `<div class="fr${cl}" onclick="remplacer(${k},'${clip}',${im.t},1)" title="${dans(im.t,'moment')?'Moment fort repéré à l\'analyse':''}"><img loading=lazy src="/api/image?p=${enc(im.img)}"><i style="background:${c}"></i><small>${Math.floor(im.t/60)}:${String(Math.floor(im.t%60)).padStart(2,'0')}</small></div>`}).join('');
+}
+async function planche(k){
+  if(!RUSHS.length){$('rpt').innerHTML='<div class=bd>'+skBande()+'</div>'; const r=await api('/api/rushs?event='+enc(sel)); RUSHS=r.rushs; if(RPK!==k)return}
+  PQ=[]; if(POBS)POBS.disconnect();
+  $('rpt').innerHTML=RUSHS.map((r,i)=>`<div style="margin-top:10px"><div class=msg><b style="color:var(--txt)">Rush ${r.rush}</b>${r.heure?' · '+r.heure:''}${r.camera?' · '+r.camera:''} · ${mmss(r.duree)}${r.ralenti?' · ralenti':''}${r.clip===PLAN.plans[k].clip?' · <span style="color:#4da3ff">plan actuel</span>':''}</div><div class="bd pl" id="pl${i}" data-i="${i}">${skBande()}</div></div>`).join('')||'<div class=msg>Aucun rush indexé : clique « Autre proposition » une fois.</div>';
+  POBS=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){POBS.unobserve(e.target);PQ.push(+e.target.dataset.i);suivantePlanche(k)}}),{rootMargin:'300px'});
+  RUSHS.forEach((_,i)=>POBS.observe($('pl'+i)));
+}
+async function suivantePlanche(k){
+  if(PBUSY)return; PBUSY=true;
+  try{while(PQ.length&&RPK>=0&&RPMODE==='tout'){k=RPK;const i=PQ.shift(), r0=RUSHS[i], el=$('pl'+i); if(!el)continue;
+    const r=await api(`/api/bande?event=${enc(sel)}&clip=${enc(r0.clip)}`);
+    el.innerHTML=r.ok?cadreBande(r,k,r0.clip,60):'<div class=err>'+r.erreur+'</div>'}}
+  finally{PBUSY=false}
 }
 async function chargerBande(){
   const k=RPK, clip=$('rprush').value; if(!clip)return; $('rpb').innerHTML=skBande(); enCours('rpmsg','Images du rush… (quelques secondes la première fois)');

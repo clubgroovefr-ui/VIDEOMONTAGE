@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import re
+
 import json
 import subprocess
 from pathlib import Path
@@ -26,6 +28,9 @@ def _ralenti(c: dict) -> bool:
 
 def nom_rush(clip: str) -> str:
     """DJI_20261122001017_0355_D -> 0355 (le numéro affiché par le Pocket)."""
+    m = re.search(r"_(\d{4})_[A-Z](?:_|$)", Path(clip).stem)  # aussi avec un suffixe de caméra (_CAMB)
+    if m:
+        return m.group(1)
     parts = Path(clip).stem.split("_")
     return parts[-2] if len(parts) >= 3 and parts[-1] in ("D", "S") else Path(clip).stem[-4:]
 
