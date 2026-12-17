@@ -22,7 +22,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-VERSION = "0.17.4"
+VERSION = "0.18.0"
 PORT = 8765
 SUP = Path.home() / "Library" / "Application Support" / "GrooveCut"
 CODE = SUP / "code"
@@ -462,7 +462,8 @@ def run_lot(events: list) -> None:
             caf.terminate()
 
 
-def run_recap(nom: str, events: list, duree: float, style: str, son: str, variante: int, fmt: str) -> None:
+def run_recap(nom: str, events: list, duree: float, style: str, son: str, variante: int, fmt: str,
+              photos: bool = True) -> None:
     """Récap : analyse les events qui ne le sont pas encore, puis prépare le storyboard du récap."""
     dossier = RECAPS / (re.sub(r"[/:]+", "-", nom).strip() or "Récap")
     caf = _cafe()
@@ -481,7 +482,7 @@ def run_recap(nom: str, events: list, duree: float, style: str, son: str, varian
         _EV_CACHE["data"] = None
         log("Préparation du récap…")
         _gc("recap", dossier, "--events", *events, "--duree", duree, "--style", style, "--variante", variante,
-            "--format", fmt, *_son_args(son), on_line=lambda line: log(line.strip()))
+            "--format", fmt, *_son_args(son), *([] if photos else ["--sans-photos"]), on_line=lambda line: log(line.strip()))
         log("Couleur…")
         _gc("couleur", plan_path(str(dossier)), couleur_args(reglages().get("couleur") or COULEUR_DEF))
         (dossier / "recap.json").write_text(json.dumps({"nom": nom, "events": events}, ensure_ascii=False),
@@ -524,6 +525,59 @@ def run_tri(event: str) -> None:
     except Exception as e:  # noqa: BLE001
         with LOCK:
             STATE.update(etape="erreur", erreur=_rerr(e))
+
+
+def run_photos(event: str) -> None:
+    """Repère et note les photos d'un event (pour le tri ★/✕ et le récap)."""
+    try:
+        with LOCK:
+            STATE.update(etape="travail", tache="photos", progress=0.0, event=event, resultat=None, erreur="", log=[])
+        if not env_ok():
+            setup(0.0, 0.15)
+
+        def prog(line):
+            m = re.search(r"\[(\d+)/(\d+)\]", line)
+            if m:
+                STATE["progress"] = int(m.group(1)) / max(1, int(m.group(2)))
+                log(f"Photo {m.group(1)}/{m.group(2)}")
+        log("Lecture des photos…")
+        _gc("photos", event, on_line=prog)
+        with LOCK:
+            STATE.update(etape="fini", progress=1.0, resultat={"photos": True})
+        log("Photos prêtes à trier.")
+    except Exception as e:  # noqa: BLE001
+        with LOCK:
+            STATE.update(etape="erreur", erreur=_rerr(e))
+
+
+def photos_liste(event: str) -> dict:
+    gc = Path(event) / "groovecut"
+    try:
+        d = json.loads((gc / "photos.json").read_text(encoding="utf-8")) if (gc / "photos.json").exists() else None
+    except ValueError:
+        d = None
+    try:
+        ch = json.loads((gc / "photos_choix.json").read_text(encoding="utf-8")) if (gc / "photos_choix.json").exists() else {}
+    except ValueError:
+        ch = {}
+    from groovecut import rangement
+    n = len(rangement.photos_event(Path(event)))
+    if d is None:
+        return {"analyse": False, "trouvees": n, "items": []}
+    return {"analyse": True, "trouvees": n, "items": [
+        {"i": i, "vignette": x["vignette"], "date": x["date"], "orient": x["orient"], "score": x["score"],
+         "doublon": x.get("doublon", False), "fav": ch.get(x["src"]) == "fav", "ban": ch.get(x["src"]) == "ban",
+         "nom": Path(x["src"]).name} for i, x in enumerate(d["items"])]}
+
+
+def photo_choisir(event: str, i: int, action: str) -> None:
+    gc = Path(event) / "groovecut"
+    d = json.loads((gc / "photos.json").read_text(encoding="utf-8"))
+    src = d["items"][i]["src"]
+    f = gc / "photos_choix.json"
+    ch = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+    ch[src] = "" if ch.get(src) == action else action
+    f.write_text(json.dumps({k: v for k, v in ch.items() if v}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
 def _chev(m: dict, clip: str, a: float, b: float) -> bool:
@@ -687,7 +741,18 @@ def plan_public(event: str):
     favs = moments_lire(event, "favoris.json")
     deja = moments_lire(event, "utilises.json")
 
+    chx = {}
+
     def est(lst, x):
+        if x.get("photo"):
+            ev = x.get("photo_event") or event
+            if ev not in chx:
+                f = Path(ev) / "groovecut" / "photos_choix.json"
+                try:
+                    chx[ev] = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+                except ValueError:
+                    chx[ev] = {}
+            return chx[ev].get(x["photo"]) == "fav"
         return any(m["clip"] == x["clip"] and abs(m["start"] - x["start"]) < 1.0 for m in lst)
     return {"nom": p["nom"], "style": p["style"], "duree": p["duree"], "variante": p["variante"],
             "bpm": p["bpm"], "son": Path(p["son"]["src"]).stem if p["son"]["externe"] else "",
@@ -695,7 +760,8 @@ def plan_public(event: str):
             "apercu": str(ap) if ap.exists() and ap.stat().st_mtime >= f.stat().st_mtime else "",
             "plans": [{"type": x["type"], "a": x["a"], "b": x["b"], "mode": x.get("mode"),
                        "vignette": x.get("vignette", ""), "rush": _nom_rush(x["clip"]), "clip": x["clip"],
-                       "cam": ((p.get("clips") or {}).get(x["clip"]) or {}).get("camera") or ("Principale" if p.get("multicam") else ""), "partie": x.get("partie", 0), "favori": est(favs, x)} for x in p["plans"]],
+                       "cam": ((p.get("clips") or {}).get(x["clip"]) or {}).get("camera") or ("Principale" if p.get("multicam") else ""), "partie": x.get("partie", 0), "favori": est(favs, x),
+                       "photo": bool(x.get("photo")), "forme": x.get("forme", "")} for x in p["plans"]],
             "format": p.get("format", "9:16"), "favoris": len(favs), "deja": len(deja),
             "titres": p.get("titres") or [], "recap": [r["nom"] for r in p.get("recap") or []],
             "multicam": (p.get("multicam") or {}).get("cameras") or [],
@@ -723,6 +789,15 @@ def moments_ecrire(event: str, name: str, items: list) -> None:
 def favori_basculer(event: str, k: int) -> bool:
     p = json.loads(plan_path(event).read_text(encoding="utf-8"))
     x = p["plans"][k]
+    if x.get("photo"):  # photo : ★ dans les choix de photos de son event
+        ev = x.get("photo_event") or event
+        f = Path(ev) / "groovecut" / "photos_choix.json"
+        ch = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
+        on = ch.get(x["photo"]) != "fav"
+        ch[x["photo"]] = "fav" if on else ""
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({a: b for a, b in ch.items() if b}, ensure_ascii=False, indent=1), encoding="utf-8")
+        return on
     favs = moments_lire(event, "favoris.json")
     keep = [m for m in favs if not (m["clip"] == x["clip"] and abs(m["start"] - x["start"]) < 1.0)]
     on = len(keep) == len(favs)
@@ -992,7 +1067,7 @@ def valider(reel: str) -> dict:
     if plan.get("plans") and plan.get("event"):  # ces moments ne reviendront plus dans les prochains montages
         deja = moments_lire(plan["event"], "utilises.json")
         deja += [{"clip": x["clip"], "start": x["start"], "dur": round(x["b"] - x["a"], 3), "reel": stem}
-                 for x in plan["plans"]]
+                 for x in plan["plans"] if x.get("clip")]
         moments_ecrire(plan["event"], "utilises.json", deja)
     e = {"fichier": stem + ".mp4", "event": event, "valide_le": time.strftime("%Y-%m-%d %H:%M"),
          "format": plan.get("format", "9:16"),
@@ -1142,7 +1217,8 @@ class Handler(BaseHTTPRequestHandler):
             nom = q.get("nom", "").strip()[:60] or "Récap"
             threading.Thread(target=lambda: _sans_trace(run_recap, nom, evs, min(180.0, max(20.0, float(q.get("duree", 60)))),
                                                         style, q.get("son", ""), int(q.get("variante", 0)),
-                                                        "16:9" if q.get("format") == "16:9" else "9:16"), daemon=True).start()
+                                                        "16:9" if q.get("format") == "16:9" else "9:16",
+                                                        q.get("photos", "1") == "1"), daemon=True).start()
             self._json({"ok": True, "dossier": str(RECAPS / (re.sub(r"[/:]+", "-", nom).strip() or "Récap"))})
         elif u.path == "/api/recaps":
             out = []
@@ -1231,6 +1307,21 @@ class Handler(BaseHTTPRequestHandler):
                 except (IndexError, ValueError) as e:
                     return self._json({"ok": False, "erreur": str(e)}, 400)
             self._json({"ok": True, "items": tri_liste(ev)})
+        elif u.path == "/api/photos":
+            ev = q.get("event", "")
+            if not ev or not Path(ev).is_dir():
+                return self._json({"ok": False, "erreur": "dossier introuvable"}, 400)
+            if q.get("lancer") == "1":
+                if QUEUE["marche"] or STATE["etape"] in ("travail", "installation"):
+                    return self._json({"ok": False, "erreur": "un traitement est déjà en cours"}, 409)
+                threading.Thread(target=lambda: _sans_trace(run_photos, ev), daemon=True).start()
+                return self._json({"ok": True})
+            if "action" in q and q["action"] in ("fav", "ban"):
+                try:
+                    photo_choisir(ev, int(q.get("i", 0)), q["action"])
+                except (IndexError, ValueError, OSError) as e:
+                    return self._json({"ok": False, "erreur": str(e)}, 400)
+            self._json(dict(photos_liste(ev), ok=True))
         elif u.path == "/api/couleur":
             ev = q.get("event", "")
             if not plan_path(ev).exists():

@@ -268,7 +268,15 @@ def cmd_recap(a):
         bannis += [b for b in _lire(ev / "groovecut", "bannis.json") if b.get("clip") in names]
         debut = min((c.creation_time for c in cl if c.creation_time), default="")
         date = f"{MOIS[int(debut[5:7]) - 1]} {debut[:4]}" if len(debut) >= 7 and debut[5:7].isdigit() else ""
-        groupes.append({"nom": ev.name, "date": date, "debut": debut, "chemin": str(ev), "clips": sorted(names)})
+        ph = []
+        if not a.sans_photos:
+            from . import photos
+            try:
+                ph = photos.pour_recap(ev)
+            except Exception as e:  # noqa: BLE001  (une photo à problème ne bloque pas le récap)
+                print(f"  {ev.name} : photos ignorées ({e})")
+        groupes.append({"nom": ev.name, "date": date, "debut": debut, "chemin": str(ev), "clips": sorted(names),
+                        "photos": ph})
     if not groupes:
         sys.exit("Aucun event analysé avec des moments forts.")
     groupes.sort(key=lambda g: g["debut"] or "9999")
@@ -283,6 +291,13 @@ def cmd_recap(a):
     remplacer.ecrire_index(gc, plan["clips"], scores, extracts)
     _save_plan(plan, gc / "plan" / "plan.json", {c.name: c for c in clips})
     print(f"Storyboard prêt : {len(plan['plans'])} plans, {plan['bpm']} BPM")
+
+
+def cmd_photos(a):
+    from . import photos
+    d = photos.analyser(Path(a.event).expanduser().resolve(),
+                        prog=lambda i, n: print(f"  photo [{i + 1}/{n}]", flush=True) if i % 5 == 0 else None)
+    print(f"{len(d['items'])} photo(s)")
 
 
 def cmd_retoucher(a):
@@ -490,7 +505,11 @@ def main(argv=None):
     rc.add_argument("--format", choices=["9:16", "16:9"], default="9:16")
     rc.add_argument("--son", nargs="*")
     rc.add_argument("--son-debut", type=float, default=None)
+    rc.add_argument("--sans-photos", action="store_true", help="n'utiliser que les vidéos")
     rc.set_defaults(func=cmd_recap)
+    pa = sub.add_parser("photos", help="repère et note les photos d'un event (pour le récap et le tri)")
+    pa.add_argument("event")
+    pa.set_defaults(func=cmd_photos)
 
     mu = sub.add_parser("multicam", help="cale les caméras d'un event entre elles grâce au son")
     mu.add_argument("event")

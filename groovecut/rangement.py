@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Iterator, List, Optional
 
 VIDEO = {".lrf", ".mp4", ".mov"}
-PHOTO = {".jpg", ".jpeg", ".heic", ".dng", ".png"}
+PHOTO = {".jpg", ".jpeg", ".heic", ".heif", ".dng", ".png"}
 _CAM = re.compile(r"^(\d+[ _.-]*)?(rush|vid|cam|pocket|osmo|insta|gopro|dji|dcim|hq|proxy|proxie|proxys|clip|\d{3}media)", re.I)
 _SEUL = re.compile(r"^([a-d]|\d+|cam[ _-]?[a-d0-9])$", re.I)
 _IGNORE = re.compile(r"^(\d+[ _.-]*)?(project|projet|export|asset|audio|music|musique|render|rendu|graphi|gfx|premiere|"
@@ -69,6 +69,25 @@ def _a_des_videos(folder: Path) -> bool:
     return False
 
 
+def photos_event(folder: Path, prof: int = 4) -> List[Path]:
+    """Photos de l'event, sous-dossiers compris (ex. PHOTOS), sans les sous-events ni les panoramas DJI."""
+    out = []
+    try:
+        items = sorted(folder.iterdir())
+    except OSError:
+        return out
+    for p in items:
+        if not _visible(p):
+            continue
+        if p.is_file() and p.suffix.lower() in PHOTO and p.suffix.lower() != ".dng" and not p.name.upper().startswith("PANO_"):
+            out.append(p)
+        elif p.is_dir() and prof > 0 and not ignore(p.name):
+            if not est_camera(p.name) and _a_des_videos(p):
+                continue  # sous-event : ses photos sont à lui
+            out += photos_event(p, prof - 1)
+    return out
+
+
 def _sous_dossiers(folder: Path) -> List[Path]:
     try:
         return sorted(d for d in folder.iterdir() if d.is_dir() and _visible(d) and not ignore(d.name))
@@ -104,8 +123,6 @@ def resume(folder: Path) -> dict:
             d = _date(p)
             if d:
                 dates.append(d)
-        elif ext in PHOTO:
-            n_ph += 1
     panos = 0
     for d in _sous_dossiers(folder):
         try:
@@ -138,6 +155,7 @@ def resume(folder: Path) -> dict:
         mc = json.loads((gc / "multicam.json").read_text(encoding="utf-8")) if (gc / "multicam.json").exists() else {}
     except (OSError, ValueError):
         mc = {}
+    n_ph = len(photos_event(folder))
     return {"rushs": len(stems), "photos": n_ph, "panos": panos, "taille": taille, "date": date,
             "annee": date[:4], "sans_proxy": sans_proxy, "cams": cams,
             "synchro": min([v for k, v in (mc.get("confiance") or {}).items() if k != mc.get("ref")] or [None], key=lambda v: v or 0)

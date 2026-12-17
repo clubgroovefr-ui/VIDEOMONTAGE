@@ -469,9 +469,27 @@ def _recap_plans(groupes, sections, all_slots, cands, favoris, utilises, scores,
         actifs.sort()
         bounds = [round(i * n / len(actifs)) for i in range(len(actifs) + 1)]
         blocs = [(g, libres[bounds[i]:bounds[i + 1]]) for i, g in enumerate(actifs)]
-    used, reserve, assign, titres = [], [], {}, []
+    used, reserve, assign, titres, photo_assign = [], [], {}, [], {}
+    from . import photos as ph_mod
+    T = max(sl["b"] for sl in all_slots)
+    avec = [g for g, bl in blocs if bl and groupes[g].get("photos")]
     for g, bloc in blocs:
         if not bloc:
+            continue
+        pa = {}
+        if groupes[g].get("photos"):  # photos : 20 % du récap au plus, réparties entre les events qui en ont
+            bud = min(ph_mod.PART_MAX * T / max(1, len(avec)),
+                      0.45 * sum(all_slots[k]["b"] - all_slots[k]["a"] for k in bloc))
+            pa = ph_mod.placer(bloc, all_slots, groupes[g]["photos"], bud, groupes[g]["nom"],
+                               groupes[g].get("date", ""), f"g{g}", alterne=avec.index(g) % 2 == 1)
+            photo_assign.update(pa)
+        polaroid = any(v["forme"] == "polaroid" for v in pa.values())
+        bloc_ph = bloc
+        bloc = [k for k in bloc if k not in pa or pa[k].get("fin")]  # une case à moitié photo garde sa vidéo
+        if not bloc:
+            if not polaroid:
+                titres.append({"t": round(min(all_slots[k]["a"] for k in bloc_ph), 3), "texte": groupes[g]["nom"],
+                               "sous": groupes[g].get("date", "")})
             continue
         q = len(bloc)
         pool = []
@@ -494,6 +512,9 @@ def _recap_plans(groupes, sections, all_slots, cands, favoris, utilises, scores,
                 break
         if not pool:
             log(f"  {groupes[g]['nom']} : aucun moment fort trouvé.")
+            if not polaroid:
+                titres.append({"t": round(min(all_slots[k]["a"] for k in bloc_ph), 3), "texte": groupes[g]["nom"],
+                               "sous": groupes[g].get("date", "")})
             continue
         u, r = pool[:q], pool[q:]
         for _, sh in u:
@@ -505,14 +526,18 @@ def _recap_plans(groupes, sections, all_slots, cands, favoris, utilises, scores,
             assign[k] = u[(k - bloc[0]) % len(u)]
         used += u
         reserve += r
-        t0 = min(all_slots[k]["a"] for k in bloc)
+        t0 = min(all_slots[k]["a"] for k in bloc_ph)
         if any("groupe" in x for x in sections):
             t0 = min(t0, min(sl["a"] for sl in all_slots if sl["sec"] == all_slots[bloc[0]]["sec"]))
+        if polaroid:  # le nom est écrit sur le polaroid
+            continue
         titres.append({"t": round(t0, 3), "texte": groupes[g]["nom"], "sous": groupes[g].get("date", "")})
     if not used:
         raise SystemExit("Aucun moment fort trouvé dans ces events.")
-    log(f"  Récap : {len(titres)} events, {len(used)} plans, recadrés et calés sur les temps…")
-    return used, reserve, assign, titres
+    nph = len({v["pid"] for v in photo_assign.values()})
+    log(f"  Récap : {len(blocs)} events, {len(used)} plans vidéo" + (f", {nph} passage(s) photo" if nph else "")
+        + ", recadrés et calés sur les temps…")
+    return used, reserve, assign, titres, photo_assign
 
 
 def _multicam_drop(out: list, byname: dict, angles: Dict[str, float], cadrer, log) -> list:
@@ -707,7 +732,7 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
     cands = cands[off:] + cands[:off] + deja
     titres = []
     if groupes:
-        used, reserve, assign, titres = _recap_plans(groupes, sections, all_slots, cands, favoris, utilises, scores,
+        used, reserve, assign, titres, photo_assign = _recap_plans(groupes, sections, all_slots, cands, favoris, utilises, scores,
                                                       byname, step, cadrer, variante, log)
     if not groupes:
         pool = []
@@ -754,11 +779,25 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
             for k, shot in zip(idx_sorted, g_sorted):
                 assign[k] = shot
     seqs = [iter(()) for _ in sections]
+    if not groupes:
+        photo_assign = {}
 
     out, slow_k = [], variante
     for ks, s in enumerate(all_slots):
         i, a, b, t = s["sec"], s["a"], s["b"], s["type"]
         sec = sections[i]
+        if t == "libre" and ks in photo_assign:
+            from . import photos as ph_mod
+            pa = photo_assign[ks]
+            for d in ph_mod.plans_photo(pa, s):
+                d.update(type="photo", partie=i, temps=[0.0], energie=round(s["energie"], 3))
+                out.append(d)
+            if not pa.get("fin"):
+                continue
+            # la vidéo reprend après la photo, toujours calée sur les temps
+            f = pa["fin"]
+            s = dict(s, a=a + f, temps=[round(x - f, 3) for x in s["temps"] if x >= f - 0.01] or [0.0])
+            a = s["a"]
         if t == "sync":
             c = byname[sec["sync"]]
             sh = Shot(c, sec["start"] + s["rel"], b - a)
@@ -794,12 +833,35 @@ def plan_reel(clips: List[Clip], scores, extracts: List[Extract], total: float =
         "bpm": first["bpm"], "phase": first["phase"], "plans": out,
         "reserve": [_shot_dict(sh, sc, framed=False) for sc, sh in reserve], "exclus": [],
         "titres": titres,
+        "photos_reserve": [x for g in (groupes or []) for x in (g.get("photos") or [])
+                           if x["src"] not in {y["src"] for v in photo_assign.values() for y in v["photos"]}],
     }
 
 
 def edit_plan(plan: dict, byname: Dict[str, Clip], k: int, action: str) -> dict:
     """Modifie une case : 'changer' (plan suivant de la réserve), 'retirer' (idem, sans le remettre), 'cadrage'."""
     p = plan["plans"][k]
+    if p.get("photo"):
+        if action == "cadrage":
+            return plan
+        if action == "angle":
+            raise SystemExit("C'est une photo : pas d'autre angle.")
+        res = plan.get("photos_reserve") or []
+        if action == "changer" and res:  # une autre photo, même forme
+            ev = [x for x in res if x.get("event") == p.get("photo_event")] or res
+            new = ev[0]
+            res.remove(new)
+            res.append({"src": p["photo"], "jpg": p["photo_jpg"], "event": p.get("photo_event", ""),
+                        "orient": p.get("orient", "h"), "score": p.get("score", 0.0), "date": ""})
+            p.update(photo=new["src"], photo_jpg=new["jpg"], photo_event=new.get("event", ""),
+                     orient=new.get("orient", "h"), score=new.get("score", 0.0))
+            p.pop("stats", None)
+            return plan
+        for key in ("photo", "photo_jpg", "photo_event", "forme", "orient", "nom", "sous", "pid"):
+            p.pop(key, None)
+        p["type"] = "libre"
+        p["clip"] = ""
+        action = "retirer"  # plus de photo : un plan vidéo de la réserve prend la place
     if action == "cadrage":
         if p.get("mode") != "plein":
             p["mode"] = "large" if p.get("mode") == "serre" else "serre"
@@ -838,7 +900,7 @@ def edit_plan(plan: dict, byname: Dict[str, Clip], k: int, action: str) -> dict:
     new = res.pop(j)
     plan["reserve"] = res
     old = {key: p[key] for key in ("clip", "start", "dur", "score") if key in p}
-    if p["type"] != "sync":  # le plan synchro est lié au son, on ne le remet pas en réserve
+    if p["type"] != "sync" and p.get("clip"):  # le plan synchro est lié au son, on ne le remet pas en réserve
         (plan["exclus"] if action == "retirer" else plan["reserve"]).append(old)
     s = _shot(new, byname)
     s.dur = max(s.dur, p["b"] - p["a"])
@@ -860,6 +922,24 @@ def vignettes(plan: dict, byname: Dict[str, Clip], folder: Path) -> dict:
     keep = set()
     ckey = json.dumps(plan.get("couleur") or {}, sort_keys=True)
     for p in plan["plans"]:
+        if p.get("photo"):
+            from . import photos as ph_mod
+            key = f"photo|{p['photo']}|{p['forme']}|{p.get('nom')}|{plan.get('format')}|{ckey}"
+            name = hashlib.md5(key.encode()).hexdigest()[:12] + ".jpg"
+            dst = folder / name
+            if not dst.exists():
+                size = FORMATS.get(plan.get("format", "9:16"), FORMATS["9:16"])["vignette"]
+                raw = folder / ("_" + name)
+                try:
+                    ph_mod.vignette(p, (size[0] * 2, size[1] * 2), raw)
+                    col = couleur.filtre(plan.get("couleur"), None, hd=False)
+                    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(raw), "-vf",
+                                    f"scale={size[0]}:{size[1]}" + col, "-q:v", "4", str(dst)], check=False)
+                finally:
+                    raw.unlink(missing_ok=True)
+            p["vignette"] = str(dst)
+            keep.add(name)
+            continue
         c = byname[p["clip"]]
         t = p["start"] + min(p["dur"], p["b"] - p["a"]) / 2
         if "stats" not in p:
@@ -897,6 +977,15 @@ def render_plan(plan: dict, byname: Dict[str, Clip], out: Path, apercu: bool = F
         for k, p in enumerate(plan["plans"]):
             frames = max(1, int(round(p["b"] * FPS)) - int(round(p["a"] * FPS)))
             dst = tmp / f"{k:03d}.mp4"
+            if p.get("photo"):
+                from . import photos as ph_mod
+                size = FORMATS.get(plan.get("format", "9:16"), FORMATS["9:16"])["apercu" if apercu else "hd"]
+                ph_mod.rendre(p, frames, dst, size, FPS, couleur.filtre(plan.get("couleur"), None, hd=not apercu),
+                              apercu=apercu, fade_out=(k == n - 1))
+                parts.append(dst)
+                if not apercu:
+                    log(f"  [{k + 1}/{n}] photo rendue")
+                continue
             _render_shot(_shot(p, byname), frames, dst, fade_out=(k == n - 1), apercu=apercu,
                          fmt=plan.get("format", "9:16"),
                          col=couleur.filtre(plan.get("couleur"), p.get("stats"), hd=not apercu))

@@ -36,7 +36,7 @@ select{background:var(--c2);color:var(--txt);border:0;border-radius:8px;padding:
 .case{flex:0 0 auto;text-align:center;font-size:11px;color:var(--mut)}
 .case img{object-fit:cover;border-radius:8px;background:#000;display:block;margin:0 auto 4px;border:2px solid transparent}
 .v916 .case{width:100px}.v916 .case img{width:94px;height:167px}.v169 .case{width:166px}.v169 .case img{width:160px;height:90px}
-.case.sync img{border-color:#4da3ff}.case.ralenti img{border-color:#ff7ad9}.case.fav img{box-shadow:0 0 0 2px var(--acc)}
+.case.sync img{border-color:#4da3ff}.case.photo img{border-color:#3ddc84}.case.ralenti img{border-color:#ff7ad9}.case.fav img{box-shadow:0 0 0 2px var(--acc)}
 .case .t{color:var(--txt);font-weight:600}
 .case .bt{display:flex;gap:3px;justify-content:center;margin-top:4px}
 .case .bt button{padding:4px 6px;font-size:11px;border-radius:6px;background:var(--c2);color:var(--txt);font-weight:600}
@@ -111,6 +111,8 @@ button.charge{pointer-events:none;opacity:.75}button.charge::before{content:'';d
 <div id="events"></div>
 <div id="recapbox" class="panel" style="display:none;border:1px solid #333">
 <div class="row"><b>Nom du récap</b><input type="text" id="rnom" style="width:220px" maxlength="60"><span class="msg" id="rinfo"></span></div>
+<label class=chk style="margin-top:8px"><input type=checkbox id="rph" checked> Ajouter les photos des events (polaroid d'ouverture, rafale sur les temps, zoom lent ; 20 % du récap au plus)</label>
+<div class="msg">Photos de ton tel : mets-les dans un dossier <b>PHOTOS</b> à l'intérieur de l'event (ou dans un dossier PHOTOS à côté des events : elles sont rangées par date). Trie-les avec « Trier les moments ★ / ✕ ».</div>
 <div class="msg" style="margin-top:6px">Une partie par event coché, dans l'ordre de l'année, avec tes ★ en priorité. Avec « Musique de l'event », chaque event garde son propre drop ; avec un morceau, il est partagé entre les events. Les events pas encore analysés le seront d'abord.</div></div>
 <div class="row" style="margin-top:10px"><button class="sec s" id="blot" onclick="analyserTout()" style="display:none"></button><button class="sec s" onclick="choisir()">Ajouter un dossier…</button><button class="sec s" onclick="charger(1)">Actualiser</button></div>
 
@@ -129,13 +131,14 @@ button.charge{pointer-events:none;opacity:.75}button.charge::before{content:'';d
 <div class="row"><button class="sec s" onclick="lancerTri()">Actualiser</button><button class="sec s" onclick="$('tri').style.display='none'">Fermer</button></div></div>
 <div class="msg" style="margin-top:6px">Survole pour voir le moment bouger. <b style="color:var(--acc)">★</b> = repris en priorité dans tes montages · ✕ = jamais proposé. Ensuite, « Préparer le montage » part de ta sélection.</div>
 <div class="cands" id="trig"></div>
+<div id="triph" style="margin-top:16px"></div>
 </div>
 
 <div id="plan" class="panel" style="display:none">
 <div class="row" style="justify-content:space-between"><div><b id="ptitre"></b> <span class="msg" id="pinfo"></span></div>
 <button class="sec s" onclick="preparer(1)">Autre proposition</button></div>
 <div class="leg" style="margin:8px 0">↻ changer · ✕ retirer · ★ favori (repris en priorité dans les prochains montages) · cadre = serré / large ·
-<b style="color:#4da3ff">bleu</b> = synchro au drop · <b style="color:#ff7ad9">rose</b> = ralenti</div>
+<b style="color:#4da3ff">bleu</b> = synchro au drop · <b style="color:#ff7ad9">rose</b> = ralenti · <b style="color:#3ddc84">vert</b> = photo (↻ = une autre photo)</div>
 <div class="sb" id="sb"></div>
 <div id="rp" class="panel" style="display:none;background:#151515;border:1px solid #333;margin:4px 0 12px">
 <div class="row" style="justify-content:space-between"><div><b id="rptitre"></b> <span class="msg" id="rpinfo"></span></div>
@@ -329,7 +332,7 @@ async function preparer(autre){
     if(autre&&!evs){const rr=await api('/api/recaps');const m=rr.recaps.find(x=>x.dossier===sel);evs=m&&m.events}
     if(!evs||evs.length<2){alert('Coche au moins 2 events pour le récap.');return}
     const nom=autre?sel.split('/').pop():$('rnom').value;
-    const q=new URLSearchParams({events:JSON.stringify(evs),nom,duree:$('duree').value,style,son,variante:v,format:fmt});
+    const q=new URLSearchParams({events:JSON.stringify(evs),nom,duree:$('duree').value,style,son,variante:v,format:fmt,photos:$('rph').checked?'1':'0'});
     const r=await api('/api/recap?'+q); if(!r.ok){alert(r.erreur);return} RECAP_EVS=evs; sel=r.dossier; $('vhd').innerHTML='';$('vap').innerHTML='';poll(); return;
   }
   const q=new URLSearchParams({event:sel,duree:$('duree').value,style,son,variante:v,format:fmt});
@@ -348,12 +351,13 @@ function dessinerPlan(){
     if(T.length){if(k===0||ti(PLAN.plans[k-1])!==ti(p)){const m=document.createElement('div');m.className='part';m.textContent=(T[ti(p)]||{}).texte||'';sb.appendChild(m)}}
     else if(PLAN.parties>1&&(k===0||PLAN.plans[k-1].partie!==p.partie)){const m=document.createElement('div');m.className='part';m.textContent='Partie '+(p.partie+1);sb.appendChild(m)}
     const d=document.createElement('div');d.className='case '+p.type+(p.favori?' fav':'');
-    const lab=(PLAN.multicam.length&&p.cam?p.cam+' · ':'')+(p.type==='sync'?'drop':(p.type==='ralenti'?'ralenti':(p.mode==='plein'?'':p.mode)));
+    const FP={polaroid:'polaroid',rafale:'rafale',zoom:'zoom lent'};
+    const lab=p.photo?'📷 '+(FP[p.forme]||'photo'):(PLAN.multicam.length&&p.cam?p.cam+' · ':'')+(p.type==='sync'?'drop':(p.type==='ralenti'?'ralenti':(p.mode==='plein'?'':p.mode)));
     d.innerHTML=`<img src="/api/image?p=${enc(p.vignette)}"><div class=t>${k+1}. ${(p.b-p.a).toFixed(1)} s</div><div>${lab}&nbsp;</div>
      <div class=bt><button title="Changer" onclick="retoucher(${k},'changer')">↻</button><button title="Retirer" onclick="retoucher(${k},'retirer')">✕</button>`+
      `<button title="Favori" class="${p.favori?'st':''}" onclick="favori(${k})">${p.favori?'★':'☆'}</button>`+
-     (PLAN.format==='16:9'?'':`<button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button>`)+`</div>`+
-     `<button class="rb" onclick="ouvrirRp(${k})">⇄ Remplacer</button>`+(PLAN.multicam.length?`<button class="rb" title="Le même instant, vu par l'autre caméra" onclick="retoucher(${k},'angle')">🎥 Autre angle</button>`:'');
+     (PLAN.format==='16:9'||p.photo?'':`<button title="Cadrage serré / large" onclick="retoucher(${k},'cadrage')">cadre</button>`)+`</div>`+
+     `<button class="rb" onclick="ouvrirRp(${k})">⇄ Remplacer</button>`+(PLAN.multicam.length&&!p.photo?`<button class="rb" title="Le même instant, vu par l'autre caméra" onclick="retoucher(${k},'angle')">🎥 Autre angle</button>`:'');
     d.querySelector('img').onclick=()=>ouvrirRp(k); if(RPK===k)d.classList.add('on');
     sb.appendChild(d)});
   $('mnote').innerHTML=(PLAN.favoris?`★ ${PLAN.favoris} favori(s) pour cet event · `:'')+(PLAN.deja?`${PLAN.deja} moments déjà validés sont mis de côté <a href="#" onclick="resetMoments();return false" style="color:var(--mut)">(les autoriser à nouveau)</a>`:'');
@@ -501,7 +505,7 @@ async function remplacer(k,clip,t,bande){
 
 /* ---- Tri des moments ---- */
 let TRI=[];
-async function ouvrirTri(){if(!sel)return; $('tri').style.display='block'; if(!TRI.length||TRI.ev!==sel){$('trig').innerHTML=skMoments(12);enCours('trinfo','chargement…')} const r=await api('/api/tri?event='+enc(sel));
+async function ouvrirTri(){if(!sel)return; $('tri').style.display='block'; $('triph').innerHTML=''; chargerPhotos(); if(!TRI.length||TRI.ev!==sel){$('trig').innerHTML=skMoments(12);enCours('trinfo','chargement…')} const r=await api('/api/tri?event='+enc(sel));
   if(r.items&&r.items.length){TRI=r.items;TRI.ev=sel;dessinerTri()} else lancerTri()}
 async function lancerTri(){const r=await api('/api/tri?lancer=1&event='+enc(sel)); if(!r.ok){alert(r.erreur);return}
   $('trig').innerHTML=skMoments(12); enCours('trinfo','analyse et images des meilleurs moments (progression en haut)…'); poll()}
@@ -513,6 +517,23 @@ function dessinerTri(){
     <div style="margin-top:5px"><b>Rush ${m.rush}</b> · ${Math.floor(m.start/60)}:${String(Math.floor(m.start%60)).padStart(2,'0')} · ${Math.round(m.end-m.start)} s${m.deja?' · déjà posté':''}</div>
     <div>${(m.raisons||[]).join(', ')}</div>
     <div class=bt><button class="${m.fav?'on':''}" onclick="marquer(${i},'fav')">★</button><button class="${m.ban?'on':''}" onclick="marquer(${i},'ban')">✕</button></div></div>`).join('');
+}
+/* ---- Photos de l'event (tri ★ / ✕) ---- */
+let PHS=null;
+async function chargerPhotos(){if(!sel)return; const r=await api('/api/photos?event='+enc(sel)); PHS=r; dessinerPhotos()}
+async function lancerPhotos(){const r=await api('/api/photos?lancer=1&event='+enc(sel)); if(!r.ok){alert(r.erreur);return}
+  $('triph').innerHTML='<b>Photos</b><div class=cands>'+skMoments(6)+'</div>'; poll()}
+async function marquerPhoto(i,a){const r=await api(`/api/photos?event=${enc(sel)}&i=${i}&action=${a}`); if(r.ok){PHS=r;dessinerPhotos()}}
+function dessinerPhotos(){
+  const b=$('triph'), r=PHS; if(!r||!r.ok){b.innerHTML='';return}
+  if(!r.analyse){b.innerHTML=r.trouvees?`<div class=row><b>Photos</b><span class=msg>${r.trouvees} photo(s) dans cet event, pas encore lues</span><button class="sec s" onclick="lancerPhotos()">Lire et noter les photos</button></div>`
+    :`<div class=msg><b>Photos</b> : aucune. Mets les photos de ton tel dans un dossier PHOTOS dans l'event pour les avoir dans le récap.</div>`;return}
+  const L=r.items.filter(x=>!x.doublon||x.fav), nd=r.items.length-L.length, nf=L.filter(x=>x.fav).length, nb=L.filter(x=>x.ban).length;
+  b.innerHTML=`<div class=row style="justify-content:space-between"><div><b>Photos</b> <span class=msg>${L.length} photo(s)${nd?` · ${nd} doublon(s) de rafale écartés`:''} · ★ ${nf} · ✕ ${nb} · classées de la meilleure à la moins bonne</span></div><button class="sec s" onclick="lancerPhotos()">Relire</button></div>
+   <div class=cands>`+L.slice().sort((a,b)=>(b.fav-a.fav)||(b.score-a.score)).map(x=>`<div class="mo${x.fav?' fav':''}${x.ban?' ban':''}">
+    <div style="aspect-ratio:16/9;border-radius:8px;background:#000 url('/api/image?p=${enc(x.vignette)}') center/contain no-repeat"></div>
+    <div style="margin-top:5px"><b>${x.date.slice(11,16)}</b> · ${x.orient==='v'?'verticale':'horizontale'} · ${Math.round(x.score*100)} %</div>
+    <div class=bt><button class="${x.fav?'on':''}" onclick="marquerPhoto(${x.i},'fav')">★</button><button class="${x.ban?'on':''}" onclick="marquerPhoto(${x.i},'ban')">✕</button></div></div>`).join('')+'</div>';
 }
 async function marquer(i,a){const r=await api(`/api/tri?event=${enc(sel)}&i=${i}&action=${a}`); if(r.ok){TRI=r.items;dessinerTri()}}
 
@@ -674,7 +695,7 @@ async function poll1(){
   etat=s.etape; tache=s.tache; $('ver').innerHTML='v'+s.version+'<br>'+s.code+(s.maj?' · '+s.maj:'');
   $('install').style.display=s.etape==='installation'?'block':'none';
   if(s.etape==='installation'){$('ibar').style.width=(s.progress*100)+'%';$('imsg').textContent=s.message}
-  const T={lot:'Analyse de tous les events',tri:'Tri des moments',import:'Import de la carte',preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
+  const T={photos:'Lecture des photos',lot:'Analyse de tous les events',tri:'Tri des moments',import:'Import de la carte',preparer:'Préparation du storyboard',hd:FILEON?'File HD : rendu':'Rendu HD',habiller:'Habillage'};
   const show=s.etape==='travail'||s.etape==='erreur';
   $('job').style.display=show?'block':'none';
   if(show){$('jtitre').innerHTML=(s.etape==='travail'?'<span class="spin j"></span>':'')+(T[s.tache]||'')+' · '+s.event.split('/').pop().replace('.json','').replace(/</g,'&lt;');
@@ -691,6 +712,7 @@ async function poll1(){
       $('vhd').innerHTML=`<div><video class=${vcls()} controls src="/api/video?p=${enc(R.reel)}"></video><div class=msg>HD prêt</div>
        <div class=row style="margin-top:8px"><button onclick='valider(${JSON.stringify(R.reel)})'>Valider</button><button class="sec s" onclick='ouvrir(${JSON.stringify(R.reel)},1)'>Finder</button></div></div>`}
     if(s.tache==='lot'){charger(1);$('bstop').textContent="Arrêter après l'event en cours";$('bstop2').textContent='Arrêter maintenant'}
+    if(s.tache==='photos'&&s.event===sel)chargerPhotos();
     if(s.tache==='tri'&&s.event===sel){const r=await api('/api/tri?event='+enc(sel)); TRI=r.items||[]; dessinerTri()}
     if(s.tache==='habiller'&&s.resultat){$('hmsg').textContent='Habillé ✓';await chargerLib(); if(FID===s.resultat.id)ouvrirFiche(FID)}
   }

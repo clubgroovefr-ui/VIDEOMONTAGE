@@ -294,8 +294,10 @@ def remplacer(plan: dict, byname: dict, z: dict, k: int, clip: str, t: float, li
     else:
         s.mode, s.cx = reels.framing(c, s.start, s.dur)
     old = {key: p[key] for key in ("clip", "start", "dur", "score") if key in p}
-    if p["type"] != "sync":
+    if p["type"] != "sync" and p.get("clip"):
         plan["reserve"].insert(0, old)
+    for key in ("photo", "photo_jpg", "photo_event", "forme", "orient", "nom", "sous", "pid"):
+        p.pop(key, None)
     p.update(reels._shot_dict(s, p.get("score", 0.0)))
     p.pop("stats", None)
     p["type"] = "ralenti" if ralenti else "libre"

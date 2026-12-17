@@ -100,6 +100,13 @@ L'analyse est mise en cache : relancer avec d'autres réglages est instantané.
 - Au drop, le vrai son de l'event est gardé et l'angle change tous les 2 temps ; ailleurs, un même instant n'est jamais pris deux fois par deux caméras.
 - « 🎥 Autre angle » sur chaque plan : le même instant, vu par la caméra suivante. CLI : `groovecut multicam EVENT`.
 
+## Photos dans le récap (v0.18)
+
+- Mets les photos de ton tel dans un dossier `PHOTOS` à l'intérieur de l'event (AirDrop ou export depuis Photos ; les HEIC sont convertis avec `sips`). Un dossier `PHOTOS…` rangé à côté des events marche aussi : chaque photo va à l'event du même jour.
+- « Trier les moments ★ / ✕ » montre aussi les photos, notées (netteté, exposition, couleur, visages), sans les doublons de rafale.
+- Récap, case « Ajouter les photos » : polaroid avec le nom de l'event en ouverture de son bloc, rafale d'une photo par temps sur le passage le plus énergique, zoom lent sur le plus calme. 20 % du récap au plus.
+- CLI : `groovecut photos EVENT`, `groovecut recap … --sans-photos`.
+
 ## Pipeline complet (cible)
 
 1. **Ranger** — arborescence fixe par event (voir `config/event-structure.md`).
