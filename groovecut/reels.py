@@ -203,9 +203,40 @@ def _render_shot(shot: Shot, frames: int, dst: Path, fade_out: bool = False, ape
     if sys.platform == "darwin" and not apercu:
         # Décodage matériel (HEVC) sur Mac ; repli logiciel si indisponible.
         r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-hwaccel", "videotoolbox"] + base, check=False)
-        if r.returncode == 0 and dst.exists() and dst.stat().st_size > 0:
+        if r.returncode == 0 and _complet(dst, frames):
             return
-    subprocess.run(["ffmpeg", "-v", "error", "-y"] + base, check=True)
+    r = subprocess.run(["ffmpeg", "-v", "error", "-y"] + base, capture_output=True, text=True, check=False)
+    if r.returncode == 0 and _complet(dst, frames):
+        return
+    # Rush récalcitrant (vidéo de téléphone, durée mal lue…) : on réessaie plus simplement,
+    # et en dernier recours on met une image noire pour que le montage aille au bout.
+    w, h = size["apercu" if apercu else "hd"]
+    simple = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}" + col + f",fps={FPS},setsar=1"
+    for ss in (max(0.0, min(start, (shot.clip.duration or 0) * 0.5)), 0.0):
+        r2 = subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{ss:.3f}", "-i", src, "-map", "0:v:0", "-an",
+                             "-vf", simple, "-frames:v", str(frames)] + enc + ["-pix_fmt", "yuv420p", str(dst)],
+                            capture_output=True, text=True, check=False)
+        if r2.returncode == 0 and _complet(dst, frames):
+            print(f"  plan de {shot.clip.name} rendu en mode simple ({(r.stderr or '').strip()[-120:]})", flush=True)
+            return
+    print(f"  ⚠ {shot.clip.name} illisible ici : plan remplacé par du noir ({(r.stderr or '').strip()[-160:]})",
+          flush=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:r={FPS}",
+                    "-frames:v", str(frames)] + enc + ["-pix_fmt", "yuv420p", str(dst)], check=True)
+
+
+def _complet(f: Path, frames: int) -> bool:
+    """Le plan rendu a bien ses images (un rush trop court donne un fichier vide sans erreur)."""
+    return f.exists() and f.stat().st_size > 0 and _nb_images(f) >= frames - 2
+
+
+def _nb_images(f: Path) -> int:
+    r = subprocess.run(["ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
+                        "stream=nb_read_frames", "-of", "csv=p=0", str(f)], capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip().split(",")[0])
+    except ValueError:
+        return 0
 
 
 def track_drops(path: str, total: float, n: int = 3) -> List[tuple]:

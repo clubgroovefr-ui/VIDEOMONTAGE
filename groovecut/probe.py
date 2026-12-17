@@ -124,6 +124,10 @@ def scan(folder: Path, skipped: Optional[list] = None) -> List[Clip]:
         if ext in PROXY_EXTS:
             proxies[key] = p
         elif ext in VIDEO_EXTS:
+            # Live Photo de l'iPhone : le petit .MOV à côté de la photo du même nom n'est pas un rush
+            if ext == ".mov" and any(p.with_suffix(e).exists() for e in (".HEIC", ".heic", ".JPG", ".jpg", ".JPEG", ".jpeg")):
+                skipped.append((p.name, "vidéo d'une Live Photo"))
+                continue
             hqs[key] = p
 
     clips: List[Clip] = []

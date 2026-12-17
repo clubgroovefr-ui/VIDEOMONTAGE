@@ -29,8 +29,12 @@ def _visible(p: Path) -> bool:
     return not p.name.startswith((".", "$", "._"))
 
 
+_PHOTOS = re.compile(r"^(photos?|images?|pics?|iphone|t[ée]l[ée]phone|tel)\b", re.I)
+
+
 def est_camera(name: str) -> bool:
-    return bool(_CAM.match(name) or _SEUL.match(name))
+    """Dossier qui appartient à l'event (une caméra, ou les photos et vidéos du téléphone)."""
+    return bool(_CAM.match(name) or _SEUL.match(name) or _PHOTOS.match(name))
 
 
 def ignore(name: str) -> bool:
